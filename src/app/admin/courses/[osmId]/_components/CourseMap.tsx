@@ -18,7 +18,7 @@
 // wiring here is defensive (try/catch, graceful fallback to view-only) so a terra-draw failure
 // never crashes the page. Map-DOM behavior is deferred from unit tests per the test plan.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Map as MLMap } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { CLASS_STYLES, CENTERLINE_PRIMARY, CENTERLINE_PER_TEE } from "@/lib/coursedata/colors";
@@ -53,6 +53,14 @@ function classOpacityExpr(): unknown {
   return stops;
 }
 
+/** Decimal places terra-draw accepts (its adapter coordinatePrecision). */
+const TD_PRECISION = 9;
+function roundPolygonCoords(poly: GeoJSON.Polygon, digits: number): GeoJSON.Polygon {
+  const k = 10 ** digits;
+  const r = (n: number) => Math.round(n * k) / k;
+  return { type: "Polygon", coordinates: poly.coordinates.map((ring) => ring.map((p) => [r(p[0]), r(p[1])])) };
+}
+
 export interface CourseMapProps {
   mlgenFC: GeoJSON.FeatureCollection;
   legacyFC: GeoJSON.FeatureCollection;
@@ -70,6 +78,16 @@ export interface CourseMapProps {
   onGeometryChange: (fid: string, coords: Coordinate[]) => void;
   onDrawComplete: (coords: Coordinate[]) => void;
   onNaipError: () => void;
+  /** Optional reference points (e.g. the GolfAPI green/tee points) drawn as labelled dots; not editable. */
+  points?: MapPoint[];
+}
+
+export interface MapPoint {
+  label: string;
+  lat: number;
+  lng: number;
+  /** CSS colour of the dot. */
+  color: string;
 }
 
 export default function CourseMap(props: CourseMapProps) {
@@ -82,6 +100,37 @@ export default function CourseMap(props: CourseMapProps) {
   propsRef.current = props;
   const naipFailRef = useRef(0);
   const prevBasemapRef = useRef(props.basemap);
+  const [mapReady, setMapReady] = useState(false);
+
+  // -- reference points: DOM markers (the map style has no glyphs, so no symbol-layer text) --
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map) return;
+    let cancelled = false;
+    const markers: { remove: () => void }[] = [];
+    (async () => {
+      const maplibregl = (await import("maplibre-gl")).default;
+      if (cancelled) return;
+      for (const p of props.points ?? []) {
+        const el = document.createElement("div");
+        el.style.pointerEvents = "none";
+        el.style.display = "flex";
+        el.style.alignItems = "center";
+        el.style.gap = "3px";
+        const dot = document.createElement("span");
+        dot.style.cssText = `width:10px;height:10px;border-radius:50%;background:${p.color};border:2px solid #fff;box-shadow:0 0 2px #000;`;
+        const text = document.createElement("span");
+        text.textContent = p.label;
+        text.style.cssText = "font:600 11px sans-serif;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap;";
+        el.append(dot, text);
+        markers.push(new maplibregl.Marker({ element: el, anchor: "left" }).setLngLat([p.lng, p.lat]).addTo(map));
+      }
+    })();
+    return () => {
+      cancelled = true;
+      markers.forEach((m) => m.remove());
+    };
+  }, [props.points, mapReady]);
 
   // -- init map once --
   useEffect(() => {
@@ -137,6 +186,7 @@ export default function CourseMap(props: CourseMapProps) {
         if (cancelled) return;
         addDataLayers(map, propsRef.current.basemap);
         readyRef.current = true;
+        setMapReady(true);
         syncAll(map, propsRef.current);
 
         map.on("click", "mlgen-fill", (e) => {
@@ -213,7 +263,7 @@ export default function CourseMap(props: CourseMapProps) {
           },
         });
         const draw = new TerraDraw({
-          adapter: new TerraDrawMapLibreGLAdapter({ map, coordinatePrecision: 9 }),
+          adapter: new TerraDrawMapLibreGLAdapter({ map, coordinatePrecision: TD_PRECISION }),
           modes: [select, new TerraDrawPolygonMode()],
         });
         draw.start();
@@ -226,19 +276,21 @@ export default function CourseMap(props: CourseMapProps) {
             const added = draw.addFeatures([
               {
                 type: "Feature",
-                geometry: feat.geometry,
+                // terra-draw rejects coordinates with more decimals than its coordinatePrecision (9).
+                geometry: roundPolygonCoords(feat.geometry as GeoJSON.Polygon, TD_PRECISION),
                 properties: { mode: "polygon", fid: props.selectedFid },
               },
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
             ] as any);
             const tdId = added?.[0]?.id;
+            if (added?.[0] && added[0].valid === false) console.warn("terra-draw rejected the polygon:", added[0].reason);
             setFillOpacityHidden(map, props.selectedFid, props.basemap);
             draw.setMode("select");
             if (tdId != null) {
               try {
                 draw.selectFeature(tdId);
-              } catch {
-                /* ignore */
+              } catch (e) {
+                console.warn("terra-draw selectFeature failed", String(e));
               }
             }
             draw.on("finish", () => {

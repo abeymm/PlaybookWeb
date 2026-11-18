@@ -4,16 +4,16 @@
 // the same per-hole derivation (mapdata.ts), the same pure edit reducers (edit.ts), and the same
 // feature panel. Saves go to the local run directory via PUT /local/api/course/<key>.
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip, Tabs } from "@/app/admin/_components/ui";
-import CourseMap from "@/app/admin/courses/[osmId]/_components/CourseMap";
+import CourseMap, { type MapPoint } from "@/app/admin/courses/[osmId]/_components/CourseMap";
 import { FeaturePropsPanel, InfoPanel } from "@/app/admin/courses/[osmId]/_components/Panels";
 import {
   holeFeatureGeos, toPolygonFC, centerlineFC, boundaryFC, holeBbox,
 } from "@/app/admin/courses/[osmId]/_components/mapdata";
 import {
-  changeFeatureClass, assignFeatureToHole, unassignFeatureFromHole, deleteFeature, updateFeatureGeometry,
+  changeFeatureClass, assignFeatureToHole, unassignFeatureFromHole, deleteFeature, updateFeatureGeometry, addFeature,
 } from "@/lib/coursedata/edit";
 import { ACTIVE_CLASSES } from "@/lib/coursedata/featureTags";
 import { classSwatch } from "@/lib/coursedata/colors";
@@ -37,6 +37,22 @@ type Basemap = "naip" | "osm";
 const BASEMAP_CYCLE: Record<Basemap, Basemap> = { naip: "osm", osm: "naip" };
 const BASEMAP_LABEL: Record<Basemap, string> = { naip: "NAIP", osm: "OSM" };
 
+/** One /local/api/points entry (mirrors GolfapiPoint in lib/localflow/golfapiPoints.ts, which is server-only). */
+interface ApiPoint {
+  hole: number;
+  kind: string;
+  label: string;
+  lat: number;
+  lng: number;
+}
+const POINT_COLORS: Record<string, string> = {
+  greenCenter: "#ff2d95",
+  greenFront: "#ff9500",
+  greenBack: "#af52de",
+  teeFront: "#00c7ff",
+  teeBack: "#007aff",
+};
+
 export interface LocalCourseViewProps {
   course: OSMCourse;
   dirty: boolean;
@@ -51,12 +67,38 @@ export default function LocalCourseView(props: LocalCourseViewProps) {
   const { course, dirty, saving, saveFindings, onChange, onSave } = props;
   const [holeIndex, setHoleIndex] = useState(0);
   const [selectedFid, setSelectedFid] = useState<string | null>(null);
-  const [editMode, setEditMode] = useState<"view" | "edit">("view");
+  const [editMode, setEditMode] = useState<"view" | "edit" | "draw">("view");
+  const [drawClass, setDrawClass] = useState<FeatureClass>("tee");
   const [basemap, setBasemap] = useState<Basemap>("naip");
   const [tab, setTab] = useState<PanelTab>("feature");
   const [visibleClasses, setVisibleClasses] = useState<Set<FeatureClass>>(DEFAULT_VISIBLE);
 
+  // GolfAPI green/tee points of the selected hole (the points the evaluation checks the polygons against).
+  const [showPoints, setShowPoints] = useState(true);
+  const [apiPoints, setApiPoints] = useState<ApiPoint[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/local/api/points/${encodeURIComponent(course.osmId)}`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((pts: ApiPoint[]) => {
+        if (!cancelled) setApiPoints(Array.isArray(pts) ? pts : []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [course.osmId]);
+
   const hole: OSMHole | undefined = course.holes[holeIndex];
+  const mapPoints = useMemo<MapPoint[]>(
+    () =>
+      showPoints && hole
+        ? apiPoints
+            .filter((p) => p.hole === hole.holeNumber)
+            .map((p) => ({ label: p.label, lat: p.lat, lng: p.lng, color: POINT_COLORS[p.kind] ?? "#ff00ff" }))
+        : [],
+    [apiPoints, hole, showPoints]
+  );
   const geos = useMemo(() => holeFeatureGeos(course, hole), [course, hole]);
   const polygonFC = useMemo(() => toPolygonFC(geos), [geos]);
   const clFC = useMemo(() => centerlineFC(hole), [hole]);
@@ -102,6 +144,21 @@ export default function LocalCourseView(props: LocalCourseViewProps) {
           <Button size="sm" variant={editMode === "edit" ? "default" : "outline"}
             onClick={() => setEditMode((m) => (m === "edit" ? "view" : "edit"))}>
             {editMode === "edit" ? "Editing vertices" : "Edit vertices"}
+          </Button>
+          <select
+            value={drawClass}
+            onChange={(e) => setDrawClass(e.target.value as FeatureClass)}
+            className="h-8 rounded-md border border-border bg-background px-1 text-xs"
+            title="Class of the polygon to draw"
+          >
+            {ACTIVE_CLASSES.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+          <Button size="sm" variant={editMode === "draw" ? "default" : "outline"}
+            onClick={() => setEditMode((m) => (m === "draw" ? "view" : "draw"))}
+            title="Click the corners on the map, double-click to finish; it is assigned to the selected hole">
+            {editMode === "draw" ? `Drawing ${drawClass}…` : "Draw polygon"}
           </Button>
           <Button size="sm" variant="outline" onClick={() => setBasemap((b) => BASEMAP_CYCLE[b])}>
             {BASEMAP_LABEL[basemap]}
@@ -176,6 +233,11 @@ export default function LocalCourseView(props: LocalCourseViewProps) {
                 {c}
               </label>
             ))}
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs">
+              <input type="checkbox" checked={showPoints} onChange={(e) => setShowPoints(e.target.checked)} />
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: POINT_COLORS.greenCenter }} />
+              GolfAPI points
+            </label>
           </div>
           <div className="relative min-h-0 flex-1">
           <CourseMap
@@ -190,14 +252,20 @@ export default function LocalCourseView(props: LocalCourseViewProps) {
             basemap={basemap}
             selectedFid={selectedFid}
             editMode={editMode}
-            drawClass="bunker"
+            drawClass={drawClass}
             onSelectFeature={(fid) => {
               setSelectedFid(fid);
               if (fid) setTab("feature");
             }}
             onGeometryChange={onGeometryChange}
-            onDrawComplete={() => {}}
+            onDrawComplete={(coords) => {
+              const { course: next, featureOsmId } = addFeature(course, drawClass, coords, hole?.holeNumber);
+              onChange(next);
+              setSelectedFid(featureOsmId);
+              setEditMode("view");
+            }}
             onNaipError={() => setBasemap("osm")}
+            points={mapPoints}
           />
           </div>
         </div>
