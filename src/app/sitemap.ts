@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/seo";
+import { withoutHidden } from "@/lib/hiddenRoutes";
 
 const now = new Date();
 
@@ -21,7 +22,7 @@ const publicRoutes: Array<{
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return publicRoutes.map(({ path, changeFrequency, priority }) => ({
+  return withoutHidden(publicRoutes).map(({ path, changeFrequency, priority }) => ({
     url: `${SITE_URL}${path}`,
     lastModified: now,
     changeFrequency,

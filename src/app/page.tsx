@@ -27,6 +27,7 @@ import {
 import { BeforeAfterSlider } from "@/components/ui/before-after-slider";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { faqSchema } from "@/lib/structuredData";
+import { isHidden } from "@/lib/hiddenRoutes";
 
 const APP_STORE_URL = "https://apps.apple.com/us/app/golf-playbook/id1557162395";
 
@@ -518,7 +519,7 @@ export default function Home() {
               <div>
                 <p className="text-sm font-medium">For Business</p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Partner with Golf Playbook for your course, tournament, or golf technology.
+                  Work with Golf Playbook for your course or tournament.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-4">
@@ -528,9 +529,11 @@ export default function Home() {
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/for-tournaments">For Tournaments</Link>
                 </Button>
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/partners">For Partners</Link>
-                </Button>
+                {!isHidden("/partners") && (
+                  <Button variant="outline" size="sm" asChild>
+                    <Link href="/partners">For Partners</Link>
+                  </Button>
+                )}
               </div>
             </div>
           </BlurFade>
@@ -555,18 +558,22 @@ export default function Home() {
               <Link href="/book" className="transition-colors hover:text-foreground">
                 Course books
               </Link>
-              <Link href="/print" className="transition-colors hover:text-foreground">
-                Print
-              </Link>
+              {!isHidden("/print") && (
+                <Link href="/print" className="transition-colors hover:text-foreground">
+                  Print
+                </Link>
+              )}
               <Link href="/for-courses" className="transition-colors hover:text-foreground">
                 Courses
               </Link>
               <Link href="/for-tournaments" className="transition-colors hover:text-foreground">
                 Tournaments
               </Link>
-              <Link href="/partners" className="transition-colors hover:text-foreground">
-                Partners
-              </Link>
+              {!isHidden("/partners") && (
+                <Link href="/partners" className="transition-colors hover:text-foreground">
+                  Partners
+                </Link>
+              )}
               <Link href="/privacy" className="transition-colors hover:text-foreground">
                 Privacy
               </Link>
