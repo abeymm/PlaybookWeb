@@ -16,6 +16,7 @@ import type { Coordinate, FeatureClass, OSMCourse } from "@/lib/coursedata/types
 import { cn } from "@/lib/utils";
 import { buildOutlinesFC, candidateColor, itemBbox, vendorPointList } from "@/lib/localflow/review/mapdata";
 import { sortItems } from "@/lib/localflow/review/queue";
+import { groupFindingsByTier } from "@/lib/localflow/review/qc";
 import { applyDecision, decisionFor, makeDecision, nextOpenIndex, openItems, withApproval, type DecisionOpts } from "@/lib/localflow/review/reducer";
 import type { CoursePayload, DecisionAction, OverrideDoc, QueueRow, ReviewItem } from "@/lib/localflow/review/types";
 
@@ -307,7 +308,21 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
             <div className="mt-1 text-xs">
               {decision ? <>Decision: <b>{decision.action}</b>{decision.candidateId ? ` ${decision.candidateId}` : ""}</> : <span className="text-red-600">Open</span>}
             </div>
-            {qcForHole.map((f, i) => <div key={i} className="mt-1 text-xs text-muted-foreground">QC {f.code}: {f.msg}</div>)}
+            {groupFindingsByTier(qcForHole).map((g) => {
+              const lines = g.items.map((f, i) => (
+                <div key={i} className="mt-0.5 text-xs text-muted-foreground">
+                  <span className="font-medium">{f.code}</span>
+                  {f.value !== null && <> {f.value}</>}
+                  {f.threshold !== null && <> (limit {Array.isArray(f.threshold) ? f.threshold.join("–") : f.threshold})</>}
+                  {f.evidence && <>: {f.evidence}</>}
+                </div>
+              ));
+              return g.tier === "INFO" ? (
+                <details key={g.tier} className="mt-1"><summary className="cursor-pointer text-xs text-muted-foreground">QC INFO ({g.items.length})</summary>{lines}</details>
+              ) : (
+                <div key={g.tier} className="mt-1"><div className="text-xs font-semibold">QC {g.tier} ({g.items.length})</div>{lines}</div>
+              );
+            })}
             <ul className="mt-2 flex flex-col gap-1">
               {item.candidates.map((c, i) => (
                 <li key={c.id}>

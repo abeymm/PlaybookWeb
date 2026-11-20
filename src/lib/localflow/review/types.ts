@@ -91,10 +91,21 @@ export interface QueueRow {
   error: string | null;
 }
 
+export type QcTier = "FAIL" | "MAJOR" | "MINOR" | "INFO";
+
+export interface QcFinding {
+  code: string | null;
+  tier: QcTier;
+  hole: number | null;
+  value: number | null;
+  threshold: number | [number, number] | null;
+  evidence: string;
+}
+
 export interface QcSummary {
   verdict: string | null;
   findingCount: number;
-  findings: Array<{ code: string | null; hole: number | null; msg: string }>;
+  findings: QcFinding[];
 }
 
 export interface CoursePayload {

@@ -24,7 +24,7 @@ describe("loadCourse", () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.payload.review.items).toHaveLength(3);
-    expect(r.payload.qc).toMatchObject({ verdict: "HOLD", findingCount: 2 });
+    expect(r.payload.qc).toMatchObject({ verdict: "HOLD", findingCount: 4 });
     expect(r.payload.overrides.decisions).toEqual([]);
     expect(Array.isArray(r.payload.course)).toBe(true);
   });
@@ -65,6 +65,7 @@ describe("saveOverrides (temp copy)", () => {
       { decisions: [{ ...accept("h07-green", 7), action: "redraw", geometry: { type: "Polygon", coordinates: [] } }], courseApproved: false },
       { decisions: [accept("h12-green", 12), accept("h12-green", 12)], courseApproved: false },
       { decisions: [accept("h12-green", 12)], courseApproved: true },
+      { decisions: [{ ...accept("h12-green", 12), action: "redraw", geometry: { type: "Polygon", coordinates: [[[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]]] } }], courseApproved: false },
     ];
     for (const b of bad) expect(saveOverrides(root, K1, b, at), JSON.stringify(b)).toMatchObject({ ok: false, status: 400 });
     expect(fs.existsSync(path.join(root, "overrides"))).toBe(false);

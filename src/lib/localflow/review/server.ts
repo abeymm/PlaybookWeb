@@ -10,7 +10,8 @@ import {
 import { isValidCourseKey } from "@/lib/localflow/config";
 import { buildQueue, type QueueInput } from "./queue";
 import { emptyOverrides } from "./reducer";
-import type { CoursePayload, OverrideDoc, QcSummary, QueueRow, ReviewDoc } from "./types";
+import { summariseQc } from "./qc";
+import type { CoursePayload, OverrideDoc, QueueRow, ReviewDoc } from "./types";
 
 export type Failure = { ok: false; status: number; error: string };
 const fail = (status: number, error: string): Failure => ({ ok: false, status, error });
@@ -70,20 +71,6 @@ export function listQueue(root: string): QueueRow[] {
     entries.push({ key, review: r.review, overrides: loadOverrides(root, key, r.review).doc, error: null });
   }
   return buildQueue(entries);
-}
-
-function summariseQc(value: unknown): QcSummary | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const o = value as Record<string, unknown>;
-  const list = Array.isArray(o.findings) ? o.findings : [];
-  const findings = list.slice(0, 100).map((f) => {
-    const x = (typeof f === "object" && f !== null ? f : { msg: String(f) }) as Record<string, unknown>;
-    const code = typeof x.code === "string" ? x.code : typeof x.kind === "string" ? x.kind : null;
-    const hole = typeof x.hole === "number" ? x.hole : null;
-    const msg = typeof x.msg === "string" ? x.msg : typeof x.message === "string" ? x.message : "";
-    return { code, hole, msg };
-  });
-  return { verdict: typeof o.verdict === "string" ? o.verdict : null, findingCount: list.length, findings };
 }
 
 /** The course JSON minus the per-hole elevation grids (large; the review map does not use them). */

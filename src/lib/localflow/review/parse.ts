@@ -44,6 +44,24 @@ export function isValidPolygon(g: unknown): g is GeoJSON.Polygon {
   return g.coordinates.every((r) => ring(r) !== null);
 }
 
+function segCross(a: LngLatPos, b: LngLatPos, c: LngLatPos, d: LngLatPos): boolean {
+  const o = (p: LngLatPos, q: LngLatPos, r: LngLatPos) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b) && o(a, b, c) * o(a, b, d) <= 0 && o(c, d, a) * o(c, d, b) <= 0;
+}
+
+/** True when no two non-adjacent edges of the exterior ring cross (a bow-tie fails). Assumes a valid polygon. */
+export function isSimplePolygon(g: GeoJSON.Polygon): boolean {
+  const r = g.coordinates[0] as LngLatPos[];
+  const n = r.length - 1;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+      if (segCross(r[i], r[i + 1], r[j], r[j + 1])) return false;
+    }
+  }
+  return true;
+}
+
 function corners(c: unknown): Corners | null {
   if (!Array.isArray(c) || c.length !== 4) return null;
   const out = c.map(lngLat);
@@ -162,6 +180,7 @@ export function validateDecisionForItem(d: unknown, item: ReviewItem): string | 
     case "redraw":
       if (cid !== null) return "candidateId must be null for redraw";
       if (!isValidPolygon(geo)) return "redraw needs a valid Polygon geometry";
+      if (!isSimplePolygon(geo)) return "redraw Polygon crosses itself";
       return null;
     default:
       if (cid !== null) return `candidateId must be null for ${String(d.action)}`;
