@@ -1,10 +1,28 @@
 # Public site content review, plan (phase 1)
 
 Date: 2026-11-20. Branch: `feature/site-content-review` (worktree `worktrees/Web-site-review`, from `main` a8fe7fa).
-Status: phase 2 (A list) applied on this branch on 2026-11-20. Tier 2 items are not applied. See "Phase 2 status" below.
+Status: phase 2 (A list) and phase 3 (owner decisions D1 to D4) applied on this branch on 2026-11-20. Not pushed, not merged, not deployed. See "Phase 3 status" and "Phase 2 status" below.
 
 Tags: VERIFIED = read from code, file or public store listing. UNCERTAIN = could not confirm.
 Proposed text is marked `NEW:`. It follows the hard rules: no counts, no data or method names, no competitor names, no score or handicap promises, no dashes, short plain sentences. Page copy dashes elsewhere on the site are a separate sweep (X1).
+
+## Phase 3 status (owner decisions, 2026-11-20)
+
+Owner: "Hide (don't delete yet) /compare, /print, /partners and the old dashboard pages. Update Privacy and Terms. Remove AI. Keep or update: testimonials, Founding Courses, art styles, the share image, the store rating count."
+
+| Rows | Status | Note |
+|---|---|---|
+| C0 to C5, P0 to P8, PT0 to PT5 (D1) | DONE (hidden, files kept) | `src/lib/hiddenRoutes.ts` is the one list. Redirect 307 to `/` in `next.config.ts`. Out of sitemap, home links, dashboard menu. In robots disallow. To un-hide: delete the one line. |
+| X11 (D1) | DONE (hidden) | All 8 dashboard sub pages plus `/dashboard` itself (the root only redirects to overview). |
+| X5 (D1) | DONE | Sitemap filters the hidden list. |
+| H6, X0, X0b (D2) | DONE | "AI" removed from pages, seo.ts and legal. The app calls it "Caddie" (Localizable.xcstrings). Test `src/lib/publicCopy.test.ts` blocks "AI" in public copy. No file needs an exception. |
+| PV1, PV2, PV3, PV4 (D3) | DONE | Vendor names, website forms, Caddie wording, date 2026-11-20. |
+| PV5, PV6, PV7, TM1 (D3) | HELD | Cookies line, ConvertKit, phone and company, print-orders section of the terms. Not verifiable from code. Owner to review. |
+| H14 (D4a) | DONE | Verbatim App Store review text (public review feed, checked 2026-11-20). |
+| FC6 (D4b) | DONE (kept, trimmed) | The Master Plan has no Founding Courses programme. Section kept. "limited number", "design built free" and "founding pricing on reorders" removed. Owner to confirm. |
+| FC4, FT5 (D4c) | DONE | Cards now show "Classic" and "Aerial". The four old looks are no longer shown. Their image files stay on disk (flag). |
+| X2 (D4d) | DONE | `public/og-default.png`, 1200 by 630, made by `Scripts/make-og-image.py`. Needs the owner's eye. |
+| X4 (D4e) | DONE | Rating count 18, average 5 (Apple lookup, 2026-11-20). |
 
 ## Phase 2 status (A list, 2026-11-20)
 
