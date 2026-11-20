@@ -45,3 +45,14 @@ export function buildQueue(entries: QueueInput[]): QueueRow[] {
     .map(rowFor)
     .sort((a, b) => group(a) - group(b) || tier(a) - tier(b) || b.openItems - a.openItems || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
 }
+
+/** Header counts: courses the owner MUST verify (needsReview, not yet approved) and optional ones (minor flags only). */
+export function queueCounts(rows: QueueRow[]): { mustVerify: number; optional: number } {
+  const live = rows.filter((r) => !r.error && !r.approved);
+  return { mustVerify: live.filter((r) => r.needsReview).length, optional: live.filter((r) => !r.needsReview).length };
+}
+
+/** Default view = must-verify courses (plus approved and unreadable ones, for context); `showOptional` adds the rest. */
+export function visibleRows(rows: QueueRow[], showOptional: boolean): QueueRow[] {
+  return showOptional ? rows : rows.filter((r) => r.error || r.needsReview);
+}

@@ -4,7 +4,7 @@ import { validateDecisionForItem } from "./parse";
 import type { Decision, DecisionAction, OverrideDoc, ReviewDoc, ReviewItem } from "./types";
 
 export function emptyOverrides(courseKey: string): OverrideDoc {
-  return { schema: 1, courseKey, updatedAt: null, decisions: [], courseApproved: false, approvedAt: null };
+  return { schema: 1, courseKey, rev: 0, updatedAt: null, decisions: [], orphaned: [], courseApproved: false, approvedAt: null };
 }
 
 export function decisionFor(doc: OverrideDoc, itemId: string): Decision | undefined {

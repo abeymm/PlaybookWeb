@@ -64,11 +64,17 @@ export interface Decision {
   at: string;
 }
 
+/** A stored decision that no longer fits the pack (item, candidate or hole gone). Kept forever, never applied. */
+export type OrphanedDecision = Record<string, unknown> & { reason: string };
+
 export interface OverrideDoc {
   schema: 1;
   courseKey: string;
+  /** Integer revision; a PUT must send the rev it loaded (409 on mismatch). */
+  rev: number;
   updatedAt: string | null;
   decisions: Decision[];
+  orphaned: OrphanedDecision[];
   courseApproved: boolean;
   approvedAt: string | null;
 }
@@ -113,6 +119,8 @@ export interface CoursePayload {
   warnings: string[];
   qc: QcSummary | null;
   course: unknown;
-  overrides: OverrideDoc;
+  /** null when the override file is unreadable; see overridesError. */
+  overrides: OverrideDoc | null;
+  overridesError: string | null;
   overridesWarnings: string[];
 }

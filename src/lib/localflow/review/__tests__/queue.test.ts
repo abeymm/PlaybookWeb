@@ -57,3 +57,19 @@ describe("buildQueue", () => {
     expect(rows.map((r) => r.name)).toEqual(["Alpha", "Beta"]);
   });
 });
+
+describe("queue view (must verify vs optional)", () => {
+  const row = (key: string, over: Partial<import("../types").QueueRow>): import("../types").QueueRow => ({
+    key, name: key, state: "", verdict: "", needsReview: true, approved: false, totalItems: 1, openItems: 1, decidedItems: 0, topTier: "MAJOR", error: null, ...over,
+  });
+  const rows = [row("must", {}), row("done", { approved: true }), row("opt", { needsReview: false, topTier: "MINOR" }), row("bad", { error: "x" })];
+  it("counts must-verify and optional (approved and unreadable ones are in neither)", async () => {
+    const { queueCounts } = await import("../queue");
+    expect(queueCounts(rows)).toEqual({ mustVerify: 1, optional: 1 });
+  });
+  it("default view hides optional rows; the toggle shows everything", async () => {
+    const { visibleRows } = await import("../queue");
+    expect(visibleRows(rows, false).map((r) => r.key)).toEqual(["must", "done", "bad"]);
+    expect(visibleRows(rows, true).map((r) => r.key)).toEqual(["must", "done", "opt", "bad"]);
+  });
+});

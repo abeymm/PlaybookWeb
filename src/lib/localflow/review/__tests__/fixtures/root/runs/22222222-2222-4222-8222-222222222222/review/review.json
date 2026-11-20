@@ -4,7 +4,7 @@
  "courseName": "Fixture Links",
  "state": "CA",
  "verdict": "ACCEPT-minor",
- "needsReview": true,
+ "needsReview": false,
  "layers": {
   "aerial": {
    "file": "aerial.jpg",

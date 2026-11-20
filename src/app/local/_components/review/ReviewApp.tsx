@@ -18,7 +18,7 @@ import { buildOutlinesFC, candidateColor, itemBbox, vendorPointList } from "@/li
 import { sortItems } from "@/lib/localflow/review/queue";
 import { groupFindingsByTier } from "@/lib/localflow/review/qc";
 import { applyDecision, decisionFor, makeDecision, nextOpenIndex, openItems, withApproval, type DecisionOpts } from "@/lib/localflow/review/reducer";
-import type { CoursePayload, DecisionAction, OverrideDoc, QueueRow, ReviewItem } from "@/lib/localflow/review/types";
+import type { CoursePayload, Decision, DecisionAction, OverrideDoc, QueueRow, ReviewItem } from "@/lib/localflow/review/types";
 
 const VISIBLE = new Set<FeatureClass>(ACTIVE_CLASSES.filter((c) => c !== "rough"));
 const TIER_CLASS: Record<string, string> = {
@@ -49,6 +49,8 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   const [save, setSave] = useState<{ state: SaveState; error: string | null }>({ state: "idle", error: null });
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const seq = useRef(0);
+  const revRef = useRef(0);
+  const lastPatch = useRef<{ decision?: Decision; courseApproved?: boolean } | null>(null);
 
   // -- load --
   useEffect(() => {
@@ -61,8 +63,9 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
         const p = j as CoursePayload;
         setData(p);
         setDoc(p.overrides);
+        revRef.current = p.overrides?.rev ?? 0;
         const sorted = sortItems(p.review.items);
-        const first = sorted.findIndex((i) => !p.overrides.decisions.some((d) => d.itemId === i.id && d.action !== "reject"));
+        const first = sorted.findIndex((i) => !(p.overrides?.decisions ?? []).some((d) => d.itemId === i.id && d.action !== "reject"));
         setIdx(first >= 0 ? first : 0);
       })
       .catch((e) => !cancelled && setLoadError(e instanceof Error ? e.message : String(e)));
@@ -88,20 +91,28 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
     };
   }, [base, review]);
 
-  // -- persistence: optimistic, writes serialised, the server's copy wins when the last one lands --
+  // -- persistence: optimistic, ONE decision (or the approval flag) per PUT, writes serialised, rev-checked.
+  // A 409 (file changed elsewhere, or unreadable) reloads the page so nothing is silently overwritten.
   const persist = useCallback(
-    (next: OverrideDoc): Promise<boolean> => {
-      setDoc(next);
+    (patch: { decision?: Decision; courseApproved?: boolean }, optimistic: OverrideDoc): Promise<boolean> => {
+      lastPatch.current = patch;
+      setDoc(optimistic);
       const mine = ++seq.current;
       setSave({ state: "saving", error: null });
       const run = chain.current.then(async () => {
         try {
           const r = await fetch(`${base}/overrides`, {
             method: "PUT", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ decisions: next.decisions, courseApproved: next.courseApproved }),
+            body: JSON.stringify({ rev: revRef.current, ...patch }),
           });
           const j = await r.json();
+          if (r.status === 409) {
+            window.alert(`${j.error}\n\nThe page will reload.`);
+            window.location.reload();
+            return false;
+          }
           if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+          revRef.current = (j.overrides as OverrideDoc).rev;
           if (mine === seq.current) {
             setDoc(j.overrides as OverrideDoc);
             setSave({ state: "saved", error: null });
@@ -128,7 +139,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
         return;
       }
       const next = applyDecision(doc, made.decision, now);
-      void persist(next);
+      void persist({ decision: made.decision }, next);
       const ni = nextOpenIndex(sorted, next, idx);
       if (ni !== null) {
         setIdx(ni);
@@ -147,7 +158,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
       setMessage(`Cannot approve: ${r.error}.`);
       return;
     }
-    const ok = await persist(r.doc);
+    const ok = await persist({ courseApproved: true }, r.doc);
     if (!ok) return;
     try {
       const q = await fetch("/local/api/review/queue").then((x) => x.json());
@@ -227,6 +238,18 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   }, [review, base, showAerial, showHill]);
 
   if (loadError) return <div className="p-6"><div className="rounded border border-red-400 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">{loadError}</div><Link className="mt-3 inline-block text-sm underline" href="/local/review">Back to the queue</Link></div>;
+  if (data?.overridesError) {
+    return (
+      <div className="p-6">
+        <div className="max-w-2xl rounded border border-red-400 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+          <b>The override file for this course cannot be used, so nothing can be saved.</b>
+          <div className="mt-1">{data.overridesError}</div>
+          <div className="mt-1">Nothing was overwritten. Fix or move <code>overrides/{courseKey}.json</code>, then reload.</div>
+        </div>
+        <Link className="mt-3 inline-block text-sm underline" href="/local/review">Back to the queue</Link>
+      </div>
+    );
+  }
   if (!data || !review || !doc) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
 
   const openCount = openItems(review, doc).length;
@@ -274,7 +297,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
         {save.state === "error" && (
           <div className="absolute left-3 top-3 flex items-center gap-3 rounded border border-red-500 bg-red-600 px-3 py-1.5 text-sm text-white">
             NOT SAVED: {save.error}
-            <button className="underline" onClick={() => void persist(doc)}>Retry</button>
+            <button className="underline" onClick={() => lastPatch.current && void persist(lastPatch.current, doc)}>Retry</button>
           </div>
         )}
       </div>
@@ -296,6 +319,21 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
             <div key={i} className="mt-1 text-xs text-amber-600">{w}</div>
           ))}
         </div>
+
+        {doc.orphaned.length > 0 && (
+          <details className="rounded border border-amber-500 p-2 text-xs">
+            <summary className="cursor-pointer font-semibold text-amber-600">{doc.orphaned.length} earlier decision{doc.orphaned.length === 1 ? "" : "s"} no longer match this course</summary>
+            <ul className="mt-1 flex flex-col gap-1">
+              {doc.orphaned.map((o, i) => (
+                <li key={i} className="text-muted-foreground">
+                  <b>{String(o.itemId ?? "?")}</b> hole {String(o.hole ?? "?")}: {String(o.action ?? "?")}{o.candidateId ? ` ${String(o.candidateId)}` : ""}
+                  {typeof o.note === "string" && o.note ? ` · note: "${o.note}"` : ""} · {o.reason}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-1 text-muted-foreground">Kept in the override file; never applied.</div>
+          </details>
+        )}
 
         {item && (
           <div className="rounded border border-border p-2">

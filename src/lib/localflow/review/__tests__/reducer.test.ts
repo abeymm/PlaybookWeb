@@ -9,6 +9,12 @@ const T1 = "2026-11-20T10:05:00.000Z";
 const review = miniReview();
 const item = (id: string) => review.items.find((i) => i.id === id)!;
 
+describe("emptyOverrides", () => {
+  it("starts at rev 0 with no orphans", () => {
+    expect(emptyOverrides(K1)).toEqual({ schema: 1, courseKey: K1, rev: 0, updatedAt: null, decisions: [], orphaned: [], courseApproved: false, approvedAt: null });
+  });
+});
+
 describe("makeDecision", () => {
   it("builds each action and checks it", () => {
     const c = makeDecision(item("a"), "choose", { candidateId: "osm" }, T0);

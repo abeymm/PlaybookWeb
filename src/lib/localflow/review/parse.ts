@@ -4,7 +4,7 @@ import { isSafeLayerFile } from "./paths";
 import { isValidCourseKey } from "@/lib/localflow/config";
 import {
   DECISION_ACTIONS,
-  type Corners, type Decision, type DecisionAction, type ImageLayer, type LngLatPos, type OverrideDoc,
+  type Corners, type Decision, type DecisionAction, type ImageLayer, type LngLatPos, type OrphanedDecision, type OverrideDoc,
   type Result, type ReviewCandidate, type ReviewDoc, type ReviewItem, type ReviewLayers, type Tier, type Verdict,
 } from "./types";
 
@@ -44,23 +44,47 @@ export function isValidPolygon(g: unknown): g is GeoJSON.Polygon {
   return g.coordinates.every((r) => ring(r) !== null);
 }
 
-function segCross(a: LngLatPos, b: LngLatPos, c: LngLatPos, d: LngLatPos): boolean {
-  const o = (p: LngLatPos, q: LngLatPos, r: LngLatPos) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
-  return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b) && o(a, b, c) * o(a, b, d) <= 0 && o(c, d, a) * o(c, d, b) <= 0;
+const sgn = (p: LngLatPos, q: LngLatPos, r: LngLatPos): number => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+const bboxOverlap = (a: LngLatPos, b: LngLatPos, c: LngLatPos, d: LngLatPos): boolean =>
+  Math.max(Math.min(a[0], b[0]), Math.min(c[0], d[0])) <= Math.min(Math.max(a[0], b[0]), Math.max(c[0], d[0])) &&
+  Math.max(Math.min(a[1], b[1]), Math.min(c[1], d[1])) <= Math.min(Math.max(a[1], b[1]), Math.max(c[1], d[1]));
+
+/** Segments ab and cd touch or cross (including collinear overlap). */
+function segTouch(a: LngLatPos, b: LngLatPos, c: LngLatPos, d: LngLatPos): boolean {
+  const o1 = sgn(a, b, c), o2 = sgn(a, b, d), o3 = sgn(c, d, a), o4 = sgn(c, d, b);
+  if (o1 === 0 && o2 === 0) return bboxOverlap(a, b, c, d); // all four collinear
+  return o1 !== o2 && o3 !== o4 ? true : (o1 === 0 && bboxOverlap(a, b, c, c)) || (o2 === 0 && bboxOverlap(a, b, d, d)) || (o3 === 0 && bboxOverlap(c, d, a, a)) || (o4 === 0 && bboxOverlap(c, d, b, b));
 }
 
-/** True when no two non-adjacent edges of the exterior ring cross (a bow-tie fails). Assumes a valid polygon. */
+function ringArea(r: LngLatPos[]): number {
+  let s = 0;
+  for (let i = 0; i < r.length - 1; i++) s += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1];
+  return Math.abs(s) / 2;
+}
+
+/**
+ * True when the exterior ring has non-zero area, no two non-adjacent edges touch or cross (a bow-tie
+ * fails), and no edge folds straight back on its neighbour (a spike). Assumes a valid polygon.
+ */
 export function isSimplePolygon(g: GeoJSON.Polygon): boolean {
   const r = g.coordinates[0] as LngLatPos[];
   const n = r.length - 1;
+  if (ringArea(r) <= 0) return false;
   for (let i = 0; i < n; i++) {
+    const p = r[i], q = r[i + 1];
+    const nxt = i + 2 <= n ? r[i + 2] : r[1];
+    if (sgn(p, q, nxt) === 0 && (q[0] - p[0]) * (nxt[0] - q[0]) + (q[1] - p[1]) * (nxt[1] - q[1]) < 0) return false;
     for (let j = i + 1; j < n; j++) {
       if (j === i + 1 || (i === 0 && j === n - 1)) continue;
-      if (segCross(r[i], r[i + 1], r[j], r[j + 1])) return false;
+      if (segTouch(r[i], r[i + 1], r[j], r[j + 1])) return false;
     }
   }
   return true;
 }
+
+export const MAX_RING_VERTICES = 500;
+export const MAX_DECISIONS = 400;
+export const MAX_BODY_BYTES = 256 * 1024;
 
 function corners(c: unknown): Corners | null {
   if (!Array.isArray(c) || c.length !== 4) return null;
@@ -180,7 +204,9 @@ export function validateDecisionForItem(d: unknown, item: ReviewItem): string | 
     case "redraw":
       if (cid !== null) return "candidateId must be null for redraw";
       if (!isValidPolygon(geo)) return "redraw needs a valid Polygon geometry";
-      if (!isSimplePolygon(geo)) return "redraw Polygon crosses itself";
+      if (geo.coordinates.length !== 1) return "redraw Polygon must have no interior rings";
+      if (geo.coordinates[0].length - 1 > MAX_RING_VERTICES) return `redraw ring has too many vertices (max ${MAX_RING_VERTICES})`;
+      if (!isSimplePolygon(geo)) return "redraw Polygon crosses itself or has no area";
       return null;
     default:
       if (cid !== null) return `candidateId must be null for ${String(d.action)}`;
@@ -208,11 +234,15 @@ function normalise(d: Record<string, unknown>): Decision {
   };
 }
 
+const orphan = (d: unknown, reason: string): OrphanedDecision => ({ ...(isObj(d) ? d : { value: d }), reason });
+
 /**
  * Parse an override document against its review pack.
- * strict  = write path: the first problem is an error (HTTP 400).
- * lenient = read path: decisions that no longer fit the pack are dropped with a warning, so a
- *           regenerated pack cannot lock the owner out of the queue.
+ * strict  = a document we are about to write: the first problem is an error.
+ * lenient = a stored file: decisions that no longer fit the pack are NEVER dropped, they move to
+ *           `orphaned` (with a reason) and are written back untouched on the next save.
+ * A file that is not an override document at all is an error in both modes (the caller must not
+ * treat it as empty).
  */
 export function parseOverrides(raw: unknown, review: ReviewDoc, mode: "strict" | "lenient"): Result<OverrideDoc> {
   const warnings: string[] = [];
@@ -222,23 +252,31 @@ export function parseOverrides(raw: unknown, review: ReviewDoc, mode: "strict" |
   if (raw.courseKey !== review.courseKey) return fail(`courseKey must be '${review.courseKey}'`);
   if (typeof raw.courseApproved !== "boolean") return fail("courseApproved must be a boolean");
   if (!Array.isArray(raw.decisions)) return fail("decisions must be an array");
+  const rev = raw.rev === undefined ? 0 : raw.rev;
+  if (typeof rev !== "number" || !Number.isInteger(rev) || rev < 0) return fail("rev must be a non-negative integer");
+  const orphanedRaw = raw.orphaned === undefined ? [] : raw.orphaned;
+  if (!Array.isArray(orphanedRaw) || !orphanedRaw.every((o) => isObj(o) && typeof o.reason === "string")) return fail("orphaned must be an array of objects with a reason");
   const updatedAt = raw.updatedAt ?? null;
   const approvedAt = raw.approvedAt ?? null;
   if (updatedAt !== null && !isIso(updatedAt)) return fail("updatedAt must be an ISO date-time or null");
   if (approvedAt !== null && !isIso(approvedAt)) return fail("approvedAt must be an ISO date-time or null");
 
+  const orphaned: OrphanedDecision[] = [...(orphanedRaw as OrphanedDecision[])];
   const byItem = new Map<string, Decision>();
   for (const [n, d] of raw.decisions.entries()) {
     const err = validateDecision(d, review);
     if (err) {
       if (mode === "strict") return fail(`decisions[${n}]: ${err}`);
-      warnings.push(`decision ${n} dropped: ${err}`);
+      warnings.push(`decision ${n} no longer matches this course and was set aside: ${err}`);
+      orphaned.push(orphan(d, err));
       continue;
     }
     const dec = normalise(d as Record<string, unknown>);
-    if (byItem.has(dec.itemId)) {
+    const earlier = byItem.get(dec.itemId);
+    if (earlier) {
       if (mode === "strict") return fail(`duplicate decision for item '${dec.itemId}'`);
-      warnings.push(`duplicate decision for '${dec.itemId}': the later one wins`);
+      warnings.push(`duplicate decision for '${dec.itemId}': the later one wins, the earlier one was set aside`);
+      orphaned.push(orphan(earlier, "superseded duplicate"));
     }
     byItem.set(dec.itemId, dec);
   }
@@ -258,6 +296,19 @@ export function parseOverrides(raw: unknown, review: ReviewDoc, mode: "strict" |
   if (courseApproved && approved === null && mode === "strict") return fail("approvedAt is required when courseApproved is true");
   return {
     ok: true, warnings,
-    value: { schema: 1, courseKey: review.courseKey, updatedAt: updatedAt as string | null, decisions, courseApproved, approvedAt: courseApproved ? approved : null },
+    value: { schema: 1, courseKey: review.courseKey, rev, updatedAt: updatedAt as string | null, decisions, orphaned, courseApproved, approvedAt: courseApproved ? approved : null },
   };
+}
+
+/** A PUT body is a patch: the rev the page loaded plus EITHER one decision OR a courseApproved change. */
+export function parsePatch(body: unknown): Result<{ rev: number; decision?: unknown; courseApproved?: boolean }> {
+  const fail = (e: string): Result<{ rev: number }> => ({ ok: false, error: e });
+  if (!isObj(body)) return fail("body must be an object");
+  const keys = Object.keys(body).filter((k) => k !== "rev");
+  if (typeof body.rev !== "number" || !Number.isInteger(body.rev) || body.rev < 0) return fail("rev must be a non-negative integer");
+  if (keys.length !== 1 || (keys[0] !== "decision" && keys[0] !== "courseApproved")) return fail("body must carry exactly one of decision or courseApproved");
+  if (keys[0] === "courseApproved") {
+    return typeof body.courseApproved === "boolean" ? { ok: true, value: { rev: body.rev, courseApproved: body.courseApproved }, warnings: [] } : fail("courseApproved must be a boolean");
+  }
+  return { ok: true, value: { rev: body.rev, decision: body.decision }, warnings: [] };
 }

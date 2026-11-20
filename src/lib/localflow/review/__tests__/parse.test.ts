@@ -101,10 +101,30 @@ describe("validateDecision", () => {
   });
 });
 
+describe("redraw polygon rules", () => {
+  const review = miniReview();
+  const at = "2026-11-20T10:00:00.000Z";
+  const redraw = (geometry: unknown) => ({ itemId: "a", hole: 2, action: "redraw", candidateId: null, geometry, note: "", at });
+  it("rejects interior rings, zero-area rings, spikes and over-long rings", () => {
+    const outer = [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]];
+    const hole = [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]];
+    expect(validateDecision(redraw({ type: "Polygon", coordinates: [outer, hole] }), review)).toMatch(/interior/);
+    expect(validateDecision(redraw({ type: "Polygon", coordinates: [[[0, 0], [1, 1], [2, 2], [0, 0]]] }), review)).toMatch(/Polygon/);
+    expect(validateDecision(redraw({ type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 0], [3, 0], [0, 0]]] }), review)).toMatch(/Polygon/);
+    const spike = [[0, 0], [4, 0], [4, 4], [4, 6], [4, 4], [0, 4], [0, 0]];
+    expect(validateDecision(redraw({ type: "Polygon", coordinates: [spike] }), review)).toMatch(/Polygon/);
+    const many = Array.from({ length: 501 }, (_, i) => [Math.cos(i / 80), Math.sin(i / 80)]);
+    many.push(many[0]);
+    expect(validateDecision(redraw({ type: "Polygon", coordinates: [many] }), review)).toMatch(/vertices/);
+    expect(validateDecision(redraw({ type: "Polygon", coordinates: [outer] }), review)).toBeNull();
+    void at;
+  });
+});
+
 describe("parseOverrides", () => {
   const review = miniReview();
   const at = "2026-11-20T10:00:00.000Z";
-  const doc = (decisions: unknown[], extra: Record<string, unknown> = {}) => ({ schema: 1, courseKey: K1, updatedAt: at, decisions, courseApproved: false, approvedAt: null, ...extra });
+  const doc = (decisions: unknown[], extra: Record<string, unknown> = {}) => ({ schema: 1, rev: 3, orphaned: [], courseKey: K1, updatedAt: at, decisions, courseApproved: false, approvedAt: null, ...extra });
   const dec = (itemId: string, hole: number, extra: Record<string, unknown> = {}) => ({ itemId, hole, action: "accept", candidateId: null, geometry: null, note: "", at, ...extra });
 
   it("strict: parses a good file", () => {
@@ -131,8 +151,19 @@ describe("parseOverrides", () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.value.decisions.map((x) => x.itemId)).toEqual(["b"]);
+    expect(r.value.orphaned).toHaveLength(1);
+    expect(r.value.orphaned[0]).toMatchObject({ itemId: "gone", reason: expect.stringContaining("unknown item") });
     expect(r.value.courseApproved).toBe(false);
     expect(r.warnings.length).toBeGreaterThan(0);
+  });
+  it("reads rev (defaults to 0) and keeps existing orphaned entries", () => {
+    const r = parseOverrides(doc([], { orphaned: [{ itemId: "old", reason: "x" }] }), review, "lenient");
+    expect(r.ok && r.value.rev).toBe(3);
+    expect(r.ok && r.value.orphaned).toEqual([{ itemId: "old", reason: "x" }]);
+    const { rev: _rev, ...noRev } = doc([]) as Record<string, unknown>; void _rev;
+    expect(parseOverrides(noRev, review, "lenient")).toMatchObject({ ok: true, value: { rev: 0, orphaned: [] } });
+    expect(parseOverrides(doc([], { rev: -1 }), review, "lenient").ok).toBe(false);
+    expect(parseOverrides(doc([], { orphaned: "x" }), review, "lenient").ok).toBe(false);
   });
   it("lenient still fails on a file that is not an override doc", () => {
     expect(parseOverrides("x", review, "lenient").ok).toBe(false);

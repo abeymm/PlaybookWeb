@@ -2,10 +2,11 @@
 
 // ReviewQueue — /local/review: the courses that need review, MAJOR first. J/K or arrows move, Enter opens.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Chip } from "@/app/admin/_components/ui";
 import { cn } from "@/lib/utils";
+import { queueCounts, visibleRows } from "@/lib/localflow/review/queue";
 import type { QueueRow } from "@/lib/localflow/review/types";
 
 const TIER_CLASS: Record<string, string> = {
@@ -18,6 +19,8 @@ export default function ReviewQueue() {
   const [rows, setRows] = useState<QueueRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [focus, setFocus] = useState(0);
+  const [showOptional, setShowOptional] = useState(false);
+  const shown = useMemo(() => (rows ? visibleRows(rows, showOptional) : null), [rows, showOptional]);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,34 +38,38 @@ export default function ReviewQueue() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || !rows) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !shown) return;
       const k = e.key.toLowerCase();
       if (k === "j" || e.key === "ArrowDown") {
         e.preventDefault();
-        setFocus((f) => Math.min(rows.length - 1, f + 1));
+        setFocus((f) => Math.min(shown.length - 1, f + 1));
       } else if (k === "k" || e.key === "ArrowUp") {
         e.preventDefault();
         setFocus((f) => Math.max(0, f - 1));
-      } else if (e.key === "Enter" && rows[focus] && !rows[focus].error) {
-        router.push(`/local/review/${encodeURIComponent(rows[focus].key)}`);
+      } else if (e.key === "Enter" && shown[focus] && !shown[focus].error) {
+        router.push(`/local/review/${encodeURIComponent(shown[focus].key)}`);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [rows, focus, router]);
+  }, [shown, focus, router]);
 
-  const open = rows?.filter((r) => !r.error && r.needsReview && !r.approved).length ?? 0;
+  const counts = rows ? queueCounts(rows) : { mustVerify: 0, optional: 0 };
   return (
     <div className="flex flex-col gap-3 p-6">
       <div className="flex items-baseline gap-3">
         <h1 className="text-lg font-semibold">Course review queue</h1>
-        {rows && <span className="text-sm text-muted-foreground">{open} of {rows.length} courses need review</span>}
+        {rows && <span className="text-sm text-muted-foreground">{counts.mustVerify} must verify · {counts.optional} optional (minor flags)</span>}
+        <label className="flex cursor-pointer items-center gap-1.5 text-sm">
+          <input type="checkbox" checked={showOptional} onChange={(e) => { setShowOptional(e.target.checked); setFocus(0); }} />
+          Show optional (minor flags)
+        </label>
         <span className="ml-auto text-xs text-muted-foreground"><kbd>J</kbd>/<kbd>K</kbd> move · <kbd>Enter</kbd> open</span>
       </div>
       {error && <div className="rounded border border-red-400 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">{error}</div>}
       {!rows && !error && <div className="text-sm text-muted-foreground">Loading…</div>}
-      {rows && rows.length === 0 && <div className="text-sm text-muted-foreground">No review packs under this root (expected runs/&lt;key&gt;/review/review.json).</div>}
-      {rows && rows.length > 0 && (
+      {shown && shown.length === 0 && <div className="text-sm text-muted-foreground">Nothing to verify here. Tick “Show optional” to see courses with only minor flags, or check that the root holds runs/&lt;key&gt;/review/review.json.</div>}
+      {shown && shown.length > 0 && (
         <table className="w-full max-w-5xl text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -71,7 +78,7 @@ export default function ReviewQueue() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
+            {shown.map((r, i) => (
               <tr
                 key={r.key}
                 onClick={() => !r.error && router.push(`/local/review/${encodeURIComponent(r.key)}`)}

@@ -59,12 +59,19 @@ describe("with a root", () => {
     expect((await layerGET(get(), layerCtx(K1, "review.json"))).status).toBe(404);
     expect((await courseGET(get(), keyCtx("../x"))).status).toBe(400);
   });
-  it("PUT validates (400) and writes only the override file (200)", async () => {
+  it("PUT validates (400), refuses a self-crossing redraw (400), caps the body (413), writes only the override file (200)", async () => {
     expect((await overridesPUT(put("not json"), keyCtx(K1))).status).toBe(400);
-    expect((await overridesPUT(put({ decisions: [{ itemId: "zzz" }], courseApproved: false }), keyCtx(K1))).status).toBe(400);
-    const good = { decisions: [{ itemId: "h03-flag-TEE_OFF_HOLE", hole: 3, action: "accept", candidateId: null, geometry: null, note: "", at: "2026-11-20T10:00:00.000Z" }], courseApproved: false };
+    expect((await overridesPUT(put({ rev: 0, decision: { itemId: "zzz" } }), keyCtx(K1))).status).toBe(400);
+    const dec = { itemId: "h07-green", hole: 7, action: "redraw", candidateId: null, note: "", at: "2026-11-20T10:00:00.000Z" };
+    const bow = { ...dec, geometry: { type: "Polygon", coordinates: [[[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]]] } };
+    expect((await overridesPUT(put({ rev: 0, decision: bow }), keyCtx(K1))).status).toBe(400);
+    expect((await overridesPUT(put({ rev: 0, decision: { ...dec, action: "accept", geometry: null, note: "x".repeat(300_000) } }), keyCtx(K1))).status).toBe(413);
+    expect(fs.existsSync(path.join(root, "overrides"))).toBe(false);
+    const good = { rev: 0, decision: { itemId: "h03-flag-TEE_OFF_HOLE", hole: 3, action: "accept", candidateId: null, geometry: null, note: "", at: "2026-11-20T10:00:00.000Z" } };
     const res = await overridesPUT(put(good), keyCtx(K1));
     expect(res.status).toBe(200);
+    expect((await res.json()).overrides.rev).toBe(1);
     expect(fs.existsSync(path.join(root, "overrides", `${K1}.json`))).toBe(true);
+    expect((await overridesPUT(put(good), keyCtx(K1))).status).toBe(409);
   });
 });
