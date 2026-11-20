@@ -69,19 +69,19 @@ const HOME_FAQ_JSONLD = JSON.stringify(faqSchema(homeFaqs));
 const testimonials = [
   {
     name: "MLB freak",
-    quote: "Great tool to plan your round. Particularly for competitive golf. Looking forward to using this through the tour season.",
+    quote: "Great tool to take the time and plan your round of golf. Particularly for competitive golf.",
   },
   {
     name: "Willow02",
-    quote: "Phenomenal alternative to other paid apps or spending lots of time doing it yourself in Google Earth. Truly helpful for pre-round decision making.",
+    quote: "The app runs very smoothly and is truly very helpful for pre-round decision making.",
   },
   {
     name: "ECboy",
-    quote: "Super cool and gives so much insight into each hole you're playing!",
+    quote: "This app is super cool and gives so much insight into each hole you’re playing!",
   },
   {
     name: "Jeff$2",
-    quote: "Being able to turn off compensations during tournaments is nice. Very eager to use this in practice rounds to think through my shots.",
+    quote: "I’m very eager to use this app in practice rounds to help think through my shots. ... Being able to turn off compensations during tournaments is nice, and then have them turned on during practice.",
   },
 ];
 
@@ -371,7 +371,8 @@ export default function Home() {
                     </div>
                     <p className="mt-4 text-sm leading-relaxed">&ldquo;{testimonial.quote}&rdquo;</p>
                     <div className="mt-4">
-                      <span className="font-medium">— {testimonial.name}</span>
+                      <span className="font-medium">{testimonial.name}</span>
+                      <span className="ml-1 text-xs text-muted-foreground">App Store review</span>
                     </div>
                   </CardContent>
                 </Card>
@@ -435,10 +436,10 @@ export default function Home() {
                     The premium book
                   </h3>
                   <p className="mt-3" style={{ color: "#D7DDCB" }}>
-                    A branded yardage book — hole-by-hole strategy in your course&apos;s colors and art. The keepsake your golfers actually keep.
+                    A branded yardage book — hole-by-hole strategy in your course&apos;s colors. The keepsake your golfers actually keep.
                   </p>
                   <ul className="mt-6 space-y-2 text-sm">
-                    {["Your course, your branding", "Choose the hole art", "Sold in your pro shop", "Companion to the app"].map((b) => (
+                    {["Your course, your branding", "Choose the map look", "Sold in your pro shop", "Companion to the app"].map((b) => (
                       <li key={b} className="flex items-center gap-2">
                         <CheckIcon className="h-4 w-4" style={{ color: "#FFBF00" }} />
                         {b}

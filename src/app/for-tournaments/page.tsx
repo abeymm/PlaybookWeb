@@ -37,10 +37,8 @@ const funding = [
 ];
 
 const artStyles = [
-  { name: "Watercolor", image: "/images/print/samples/waterColor.jpeg" },
-  { name: "Pencil Sketch", image: "/images/print/samples/colorPencil.jpeg" },
-  { name: "Neon", image: "/images/print/samples/futuristic.jpeg" },
-  { name: "Oil", image: "/images/print/samples/fun3D.jpeg" },
+  { name: "Classic", description: "A drawn map of each hole.", image: "/book/classic-map-page.webp" },
+  { name: "Aerial", description: "A photo map of each hole.", image: "/book/hero-map-page.webp" },
 ];
 
 export default function TournamentsPage() {
@@ -122,14 +120,15 @@ export default function TournamentsPage() {
             </div>
           </BlurFade>
           <BlurFade delay={0.2}>
-            <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mx-auto mt-12 grid max-w-3xl gap-6 sm:grid-cols-2">
               {artStyles.map((style) => (
                 <div key={style.name} className="overflow-hidden rounded-xl shadow-sm" style={{ backgroundColor: WHITE, border: `1px solid ${RULE}` }}>
                   <div className="relative aspect-[4/5] overflow-hidden">
-                    <Image src={style.image} alt={`${style.name} hole art`} width={400} height={600} className="h-full w-full object-cover object-top" />
+                    <Image src={style.image} alt={`${style.name} hole map`} width={400} height={600} className="h-full w-full object-cover object-top" />
                   </div>
                   <div className="p-4 text-center">
                     <h3 className="text-base" style={{ color: GREEN }}>{style.name}</h3>
+                    <p className="mt-1 text-sm" style={{ color: INK_SOFT }}>{style.description}</p>
                   </div>
                 </div>
               ))}

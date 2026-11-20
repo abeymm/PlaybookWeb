@@ -41,8 +41,10 @@ export function websiteSchema() {
 
 /**
  * MobileApplication schema for the iOS Golf Playbook app.
- * aggregateRating reflects the App Store listing — keep ratingCount/ratingValue
+ * aggregateRating reflects the App Store listing. Keep ratingCount/ratingValue
  * in sync with apps.apple.com when reviews update.
+ * Checked 2026-11-20 with Apple's public lookup (itunes.apple.com/lookup?id=1557162395&country=us):
+ * averageUserRating 5, userRatingCount 18.
  */
 export function mobileAppSchema() {
   return {
@@ -64,8 +66,8 @@ export function mobileAppSchema() {
       ratingValue: "5",
       bestRating: "5",
       worstRating: "1",
-      ratingCount: "15",
-      reviewCount: "15",
+      ratingCount: "18",
+      reviewCount: "18",
     },
     publisher: {
       "@type": "Organization",

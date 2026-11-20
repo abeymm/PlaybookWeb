@@ -9,10 +9,10 @@ export const APP_NAME = "Golf Playbook: Strategy GPS";
 export const APP_STORE_ID = "1557162395";
 export const APP_STORE_URL = `https://apps.apple.com/us/app/golf-playbook/id${APP_STORE_ID}`;
 export const TWITTER_HANDLE = "@GolfPlaybookApp";
-export const OG_IMAGE = "/images/logo3d.png";
-/** Real pixel size of OG_IMAGE (public/images/logo3d.png). Update both together. */
-export const OG_IMAGE_WIDTH = 657;
-export const OG_IMAGE_HEIGHT = 657;
+export const OG_IMAGE = "/og-default.png";
+/** Real pixel size of OG_IMAGE (public/og-default.png, made by Scripts/make-og-image.py). Update both together. */
+export const OG_IMAGE_WIDTH = 1200;
+export const OG_IMAGE_HEIGHT = 630;
 export const OG_IMAGE_ALT = "Golf Playbook, the strategy GPS app for golfers";
 export const DEFAULT_LOCALE = "en_US";
 

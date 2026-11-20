@@ -19,22 +19,20 @@ const RULE = "rgba(8,64,27,0.14)";
 
 const whatItIs = [
   { title: "Your strategy", description: "Hole-by-hole, built in the app with your Head Pro. Where to aim, what to avoid." },
-  { title: "Your art", description: "Choose the look for every hole — watercolor, pencil, futuristic, or 3D." },
+  { title: "Your look", description: "Choose Classic, a drawn map, or Aerial, a photo map, for your book." },
   { title: "Your brand, plus the app", description: "Your cover, your colors, and a free companion app that carries the same plan." },
 ];
 
 const steps = [
   { n: "1", title: "Design", description: "We build your strategy in the app with your Head Pro." },
-  { n: "2", title: "Style", description: "Pick the art for your holes — the looks shown in the book." },
+  { n: "2", title: "Style", description: "Pick Classic or Aerial maps for your book." },
   { n: "3", title: "Sample", description: "We print a proof of your pages for you to approve." },
   { n: "4", title: "Batch", description: "Greenlight it — your first run is 100 books." },
 ];
 
 const artStyles = [
-  { name: "Watercolor", image: "/images/print/samples/waterColor.jpeg" },
-  { name: "Pencil Sketch", image: "/images/print/samples/colorPencil.jpeg" },
-  { name: "Neon", image: "/images/print/samples/futuristic.jpeg" },
-  { name: "Oil", image: "/images/print/samples/fun3D.jpeg" },
+  { name: "Classic", description: "A drawn map of each hole.", image: "/book/classic-map-page.webp" },
+  { name: "Aerial", description: "A photo map of each hole.", image: "/book/hero-map-page.webp" },
 ];
 
 const golferGets = [
@@ -132,19 +130,20 @@ export default function ForCoursesPage() {
         <div className="mx-auto max-w-6xl">
           <BlurFade delay={0.1}>
             <div className="max-w-2xl">
-              <p className="text-sm font-bold uppercase tracking-[0.2em]" style={{ color: GOLD_DEEP }}>Every hole, drawn beautifully</p>
+              <p className="text-sm font-bold uppercase tracking-[0.2em]" style={{ color: GOLD_DEEP }}>Two map looks</p>
               <h2 className="mt-4 text-3xl tracking-tight md:text-4xl" style={{ color: GREEN }}>Pick the look that fits your course.</h2>
             </div>
           </BlurFade>
           <BlurFade delay={0.2}>
-            <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mx-auto mt-12 grid max-w-3xl gap-6 sm:grid-cols-2">
               {artStyles.map((style) => (
                 <div key={style.name} className="overflow-hidden rounded-xl shadow-sm" style={{ backgroundColor: WHITE, border: `1px solid ${RULE}` }}>
                   <div className="relative aspect-[4/5] overflow-hidden">
-                    <Image src={style.image} alt={`${style.name} hole art`} width={400} height={600} className="h-full w-full object-cover object-top" />
+                    <Image src={style.image} alt={`${style.name} hole map`} width={400} height={600} className="h-full w-full object-cover object-top" />
                   </div>
                   <div className="p-4 text-center">
                     <h3 className="text-base" style={{ color: GREEN }}>{style.name}</h3>
+                    <p className="mt-1 text-sm" style={{ color: INK_SOFT }}>{style.description}</p>
                   </div>
                 </div>
               ))}
@@ -232,12 +231,12 @@ export default function ForCoursesPage() {
           <BlurFade delay={0.1}>
             <div className="rounded-2xl px-8 py-10 text-center md:px-12" style={{ border: `2px solid ${GOLD}`, backgroundColor: "rgba(245,197,24,0.06)" }}>
               <p className="text-sm font-bold uppercase tracking-[0.2em]" style={{ color: GOLD_DEEP }}>Founding Courses</p>
-              <h2 className="mt-4 text-3xl tracking-tight md:text-4xl" style={{ color: GREEN }}>We are onboarding a handful of courses this season.</h2>
+              <h2 className="mt-4 text-3xl tracking-tight md:text-4xl" style={{ color: GREEN }}>We are onboarding courses this season.</h2>
               <p className="mx-auto mt-4 max-w-xl" style={{ color: INK_SOFT }}>
-                Every playbook is hand-built with your Head Pro, so we take on a limited number of founding courses at a time. Founding partners get their design built free and lock in founding pricing on reorders.
+                Every playbook is made with your Head Pro. Be one of the first courses to offer it.
               </p>
               <a href="#contact" className="mt-8 inline-flex h-12 items-center gap-2 rounded-lg px-8 text-base font-semibold transition-transform hover:scale-[1.02]" style={{ backgroundColor: GOLD, color: "#000" }}>
-                Claim a founding spot
+                Ask for a sample
                 <ArrowRightIcon className="h-4 w-4" />
               </a>
             </div>
