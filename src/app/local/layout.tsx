@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isLocalFlowEnabled } from "@/lib/localflow/config";
 
@@ -18,7 +19,8 @@ export default function LocalLayout({ children }: { children: React.ReactNode })
         <span className="text-xs text-muted-foreground">
           pick an OSM course from the local cache → generate on this Mac → correct → export a .playbook
         </span>
-        <span className="ml-auto rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-400">
+        <Link href="/local/review" className="ml-auto text-xs underline">Review queue</Link>
+        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-400">
           dev server only · no S3 · no Lambda
         </span>
       </header>

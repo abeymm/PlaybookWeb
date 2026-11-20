@@ -1,0 +1,45 @@
+{
+ "schema": 1,
+ "courseKey": "22222222-2222-4222-8222-222222222222",
+ "courseName": "Fixture Links",
+ "state": "CA",
+ "verdict": "ACCEPT-minor",
+ "needsReview": true,
+ "layers": {
+  "aerial": {
+   "file": "aerial.jpg",
+   "corners": [
+    [
+     -121.953,
+     36.569
+    ],
+    [
+     -121.949,
+     36.569
+    ],
+    [
+     -121.949,
+     36.566
+    ],
+    [
+     -121.953,
+     36.566
+    ]
+   ]
+  },
+  "hillshade": null,
+  "osm": null
+ },
+ "items": [
+  {
+   "id": "h01-flag-FLAG_OFF_GREEN",
+   "hole": 1,
+   "kind": "flag",
+   "codes": [
+    "FLAG_OFF_GREEN"
+   ],
+   "tier": "MINOR",
+   "candidates": []
+  }
+ ]
+}

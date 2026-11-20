@@ -1,0 +1,141 @@
+import { describe, it, expect } from "vitest";
+import { parseReview, parseOverrides, isValidPolygon, validateDecision } from "../parse";
+import { fixtureReview, K1, K2, miniReview, poly } from "./helpers";
+import type { Decision } from "../types";
+
+const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+describe("isValidPolygon", () => {
+  it("accepts a closed ring and rejects the rest", () => {
+    expect(isValidPolygon(poly())).toBe(true);
+    expect(isValidPolygon({ type: "Polygon", coordinates: [] })).toBe(false);
+    expect(isValidPolygon({ type: "Point", coordinates: [0, 0] })).toBe(false);
+    expect(isValidPolygon({})).toBe(false);
+    expect(isValidPolygon(null)).toBe(false);
+    const open = poly(); open.coordinates[0].pop();
+    expect(isValidPolygon(open)).toBe(false);
+    const tri = { type: "Polygon", coordinates: [[[0, 0], [1, 0], [0, 0]]] };
+    expect(isValidPolygon(tri)).toBe(false);
+    const nan = poly(); nan.coordinates[0][1] = [NaN, 1];
+    expect(isValidPolygon(nan)).toBe(false);
+    const far = poly(); far.coordinates[0][1] = [200, 1]; far.coordinates[0][4] = far.coordinates[0][0];
+    expect(isValidPolygon(far)).toBe(false);
+    expect(isValidPolygon({ type: "Polygon", coordinates: [[[0, 0], [0, 0], [0, 0], [0, 0]]] })).toBe(false);
+  });
+});
+
+describe("parseReview", () => {
+  it("parses the fixture packs", () => {
+    const r = parseReview(fixtureReview(K1), K1);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.items.map((i) => i.id)).toEqual(["h07-green", "h12-green", "h03-flag-TEE_OFF_HOLE"]);
+    expect(r.value.layers.aerial?.year).toBe(2023);
+    expect(r.value.layers.osm).toEqual({ file: "osm.geojson" });
+    const r2 = parseReview(fixtureReview(K2), K2);
+    expect(r2.ok && r2.value.layers.hillshade).toBe(null);
+  });
+  it("rejects a wrong schema, wrong key, bad tier/verdict, duplicate ids", () => {
+    const base = fixtureReview(K1) as Record<string, unknown>;
+    const mut = (f: (d: Json) => void) => { const d = clone(base); f(d); return d; };
+    expect(parseReview(mut((d) => (d.schema = 2)), K1).ok).toBe(false);
+    expect(parseReview(base, K2).ok).toBe(false);
+    expect(parseReview(mut((d) => (d.verdict = "MAYBE")), K1).ok).toBe(false);
+    expect(parseReview(mut((d) => (d.items[0].tier = "HUGE")), K1).ok).toBe(false);
+    expect(parseReview(mut((d) => d.items.push(clone(d.items[0]))), K1).ok).toBe(false);
+    expect(parseReview(mut((d) => (d.items[0].hole = 0)), K1).ok).toBe(false);
+    expect(parseReview(null, K1).ok).toBe(false);
+    expect(parseReview("x", K1).ok).toBe(false);
+  });
+  it("rejects bad layer corners and unsafe layer file names", () => {
+    const base = fixtureReview(K1);
+    const a = clone(base) as Json; a.layers.aerial.corners = [[0, 0]];
+    expect(parseReview(a, K1).ok).toBe(false);
+    for (const f of ["../x.jpg", "a/b.jpg", ".hidden", "", "a\\b.png"]) {
+      const b = clone(base) as Json; b.layers.aerial.file = f;
+      expect(parseReview(b, K1).ok, f).toBe(false);
+    }
+  });
+  it("drops a candidate with bad geometry with a warning, keeps the item", () => {
+    const d = clone(fixtureReview(K1)) as Json;
+    d.items[0].candidates[1].geometry = {};
+    const r = parseReview(d, K1);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.items[0].candidates.map((c) => c.id)).toEqual(["model", "estimated"]);
+    expect(r.warnings.join(" ")).toContain("osm");
+  });
+  it("nulls a defaultCandidate that names no candidate", () => {
+    const d = clone(fixtureReview(K1)) as Json;
+    d.items[0].defaultCandidate = "nope";
+    const r = parseReview(d, K1);
+    expect(r.ok && r.value.items[0].defaultCandidate).toBe(null);
+  });
+});
+
+describe("validateDecision", () => {
+  const review = miniReview();
+  const at = "2026-11-20T10:00:00.000Z";
+  const d = (over: Partial<Decision>): Decision => ({ itemId: "a", hole: 2, action: "choose", candidateId: "osm", geometry: null, note: "", at, ...over });
+  it("accepts the four valid shapes", () => {
+    expect(validateDecision(d({}), review)).toBeNull();
+    expect(validateDecision(d({ action: "redraw", candidateId: null, geometry: poly() }), review)).toBeNull();
+    expect(validateDecision(d({ action: "accept", candidateId: null }), review)).toBeNull();
+    expect(validateDecision(d({ action: "reject", candidateId: null }), review)).toBeNull();
+  });
+  it("rejects everything else", () => {
+    expect(validateDecision(d({ itemId: "zzz" }), review)).toMatch(/unknown item/);
+    expect(validateDecision(d({ hole: 9 }), review)).toMatch(/hole/);
+    expect(validateDecision(d({ candidateId: null }), review)).toMatch(/candidateId/);
+    expect(validateDecision(d({ candidateId: "ghost" }), review)).toMatch(/candidate/);
+    expect(validateDecision(d({ action: "redraw", candidateId: null, geometry: null }), review)).toMatch(/Polygon/);
+    expect(validateDecision(d({ action: "redraw", candidateId: null, geometry: { type: "Polygon", coordinates: [] } }), review)).toMatch(/Polygon/);
+    expect(validateDecision(d({ action: "accept", candidateId: "osm" }), review)).toMatch(/candidateId/);
+    expect(validateDecision(d({ action: "accept", candidateId: null, geometry: poly() }), review)).toMatch(/geometry/);
+    expect(validateDecision(d({ action: "fly" as never }), review)).toMatch(/action/);
+    expect(validateDecision(d({ at: "yesterday" }), review)).toMatch(/at/);
+    expect(validateDecision(d({ note: "x".repeat(2001) }), review)).toMatch(/note/);
+    expect(validateDecision("nope" as never, review)).toMatch(/object/);
+  });
+});
+
+describe("parseOverrides", () => {
+  const review = miniReview();
+  const at = "2026-11-20T10:00:00.000Z";
+  const doc = (decisions: unknown[], extra: Record<string, unknown> = {}) => ({ schema: 1, courseKey: K1, updatedAt: at, decisions, courseApproved: false, approvedAt: null, ...extra });
+  const dec = (itemId: string, hole: number, extra: Record<string, unknown> = {}) => ({ itemId, hole, action: "accept", candidateId: null, geometry: null, note: "", at, ...extra });
+
+  it("strict: parses a good file", () => {
+    const r = parseOverrides(doc([dec("b", 1)]), review, "strict");
+    expect(r.ok && r.value.decisions).toHaveLength(1);
+  });
+  it("strict: rejects wrong key, duplicate item, approved with open items, bad flags", () => {
+    expect(parseOverrides(doc([], { courseKey: K2 }), review, "strict").ok).toBe(false);
+    expect(parseOverrides(doc([dec("b", 1), dec("b", 1)]), review, "strict").ok).toBe(false);
+    expect(parseOverrides(doc([dec("b", 1)], { courseApproved: true, approvedAt: at }), review, "strict").ok).toBe(false);
+    expect(parseOverrides(doc([], { courseApproved: "yes" }), review, "strict").ok).toBe(false);
+    expect(parseOverrides(doc([dec("zzz", 1)]), review, "strict").ok).toBe(false);
+    expect(parseOverrides({ ...doc([]), schema: 2 }, review, "strict").ok).toBe(false);
+    expect(parseOverrides(null, review, "strict").ok).toBe(false);
+  });
+  it("strict: approved is fine once every item has a non-reject decision", () => {
+    const all = [dec("a", 2), dec("b", 1), dec("c", 1)];
+    expect(parseOverrides(doc(all, { courseApproved: true, approvedAt: at }), review, "strict").ok).toBe(true);
+    const rej = [dec("a", 2, { action: "reject" }), dec("b", 1), dec("c", 1)];
+    expect(parseOverrides(doc(rej, { courseApproved: true, approvedAt: at }), review, "strict").ok).toBe(false);
+  });
+  it("lenient: drops stale decisions and clears approval, with warnings", () => {
+    const r = parseOverrides(doc([dec("gone", 1), dec("b", 1)], { courseApproved: true, approvedAt: at }), review, "lenient");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.decisions.map((x) => x.itemId)).toEqual(["b"]);
+    expect(r.value.courseApproved).toBe(false);
+    expect(r.warnings.length).toBeGreaterThan(0);
+  });
+  it("lenient still fails on a file that is not an override doc", () => {
+    expect(parseOverrides("x", review, "lenient").ok).toBe(false);
+    expect(parseOverrides(doc([], { courseKey: K2 }), review, "lenient").ok).toBe(false);
+  });
+});

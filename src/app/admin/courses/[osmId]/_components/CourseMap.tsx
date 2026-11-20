@@ -80,6 +80,21 @@ export interface CourseMapProps {
   onNaipError: () => void;
   /** Optional reference points (e.g. the GolfAPI green/tee points) drawn as labelled dots; not editable. */
   points?: MapPoint[];
+  /** Optional georeferenced image overlays (the /local/review aerial + hillshade), drawn above the basemap, below the vectors. */
+  overlays?: { aerial?: MapImageOverlay | null; hillshade?: MapImageOverlay | null };
+  /**
+   * Optional outline polygons (the /local/review candidates + OSM outline). Feature properties:
+   * `color` (CSS), `width` (px), `dash` (0|1), `fillOpacity` (0..1).
+   */
+  outlinesFC?: GeoJSON.FeatureCollection;
+}
+
+export interface MapImageOverlay {
+  url: string;
+  /** top-left, top-right, bottom-right, bottom-left, each [lon, lat] (maplibre image-source order). */
+  corners: [[number, number], [number, number], [number, number], [number, number]];
+  visible: boolean;
+  opacity?: number;
 }
 
 export interface MapPoint {
@@ -349,6 +364,7 @@ function addDataLayers(map: MLMap, basemap: CourseMapProps["basemap"]) {
   map.addSource("legacy", { type: "geojson", data: empty });
   map.addSource("centerline", { type: "geojson", data: empty });
   map.addSource("boundary", { type: "geojson", data: empty });
+  map.addSource("review-outlines", { type: "geojson", data: empty });
 
   map.addLayer({
     id: "mlgen-fill",
@@ -400,6 +416,59 @@ function addDataLayers(map: MLMap, basemap: CourseMapProps["basemap"]) {
     source: "boundary",
     paint: { "line-color": "#ff2d78", "line-width": 1, "line-dasharray": [1, 1], "line-opacity": 0.6 },
   });
+  // Review outlines (optional; empty unless `outlinesFC` is passed).
+  map.addLayer({
+    id: "review-outline-fill",
+    type: "fill",
+    source: "review-outlines",
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    paint: { "fill-color": ["get", "color"] as any, "fill-opacity": ["get", "fillOpacity"] as any },
+  });
+  map.addLayer({
+    id: "review-outline-solid",
+    type: "line",
+    source: "review-outlines",
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    paint: { "line-color": ["get", "color"] as any, "line-width": ["get", "width"] as any },
+    filter: ["==", ["get", "dash"], 0],
+  });
+  map.addLayer({
+    id: "review-outline-dashed",
+    type: "line",
+    source: "review-outlines",
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    paint: { "line-color": ["get", "color"] as any, "line-width": ["get", "width"] as any, "line-dasharray": [2, 2] },
+    filter: ["==", ["get", "dash"], 1],
+  });
+}
+
+/** Add / update / show / hide the optional image overlays. Idempotent; cheap when nothing changed. */
+function syncOverlays(map: MLMap, overlays: CourseMapProps["overlays"]) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const m = map as any;
+  m.__ovKeys = m.__ovKeys ?? {};
+  for (const name of ["aerial", "hillshade"] as const) {
+    const ov = overlays?.[name];
+    const layerId = `overlay-${name}`;
+    if (!ov) {
+      if (map.getLayer(layerId)) map.setLayoutProperty(layerId, "visibility", "none");
+      continue;
+    }
+    const key = JSON.stringify([ov.url, ov.corners]);
+    if (!map.getSource(layerId)) {
+      map.addSource(layerId, { type: "image", url: ov.url, coordinates: ov.corners });
+      map.addLayer(
+        { id: layerId, type: "raster", source: layerId, paint: { "raster-opacity": ov.opacity ?? 1, "raster-fade-duration": 0 } },
+        "mlgen-fill"
+      );
+      m.__ovKeys[name] = key;
+    } else if (m.__ovKeys[name] !== key) {
+      (map.getSource(layerId) as unknown as { updateImage: (o: unknown) => void }).updateImage({ url: ov.url, coordinates: ov.corners });
+      m.__ovKeys[name] = key;
+    }
+    map.setPaintProperty(layerId, "raster-opacity", ov.opacity ?? 1);
+    map.setLayoutProperty(layerId, "visibility", ov.visible ? "visible" : "none");
+  }
 }
 
 function classFilter(visible: Set<FeatureClass>): unknown {
@@ -425,6 +494,8 @@ function syncAll(map: MLMap, p: CourseMapProps) {
   safeSetData(map, "legacy", p.legacyFC);
   safeSetData(map, "centerline", p.centerlineFC);
   safeSetData(map, "boundary", p.boundaryFC);
+  safeSetData(map, "review-outlines", p.outlinesFC ?? { type: "FeatureCollection", features: [] });
+  syncOverlays(map, p.overlays);
 
   // Basemap toggle.
   map.setLayoutProperty("naip", "visibility", p.basemap === "naip" ? "visible" : "none");

@@ -1,0 +1,47 @@
+// queue.ts — queue ordering. Pure.
+
+import { isItemOpen } from "./reducer";
+import type { OverrideDoc, QueueRow, ReviewDoc, ReviewItem, Tier } from "./types";
+
+const TIER_RANK: Record<Tier, number> = { MAJOR: 0, MINOR: 1 };
+
+/** Items inside one course: MAJOR first, then hole, then id. */
+export function sortItems(items: ReviewItem[]): ReviewItem[] {
+  return [...items].sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier] || a.hole - b.hole || a.id.localeCompare(b.id));
+}
+
+export interface QueueInput {
+  key: string;
+  review: ReviewDoc | null;
+  overrides: OverrideDoc | null;
+  error: string | null;
+}
+
+function rowFor(e: QueueInput): QueueRow {
+  if (!e.review) {
+    return { key: e.key, name: e.key, state: "", verdict: "", needsReview: false, approved: false, totalItems: 0, openItems: 0, decidedItems: 0, topTier: null, error: e.error ?? "unreadable review pack" };
+  }
+  const open = e.review.items.filter((i) => (e.overrides ? isItemOpen(e.overrides, i.id) : true));
+  const topTier = open.reduce<Tier | null>((t, i) => (t === "MAJOR" || i.tier === "MAJOR" ? "MAJOR" : "MINOR"), null);
+  return {
+    key: e.key, name: e.review.courseName, state: e.review.state, verdict: e.review.verdict,
+    needsReview: e.review.needsReview, approved: e.overrides?.courseApproved ?? false,
+    totalItems: e.review.items.length, openItems: open.length, decidedItems: e.review.items.length - open.length,
+    topTier, error: null,
+  };
+}
+
+/** 0 = needs review now, 1 = nothing flagged, 2 = approved, 3 = unreadable. */
+function group(r: QueueRow): number {
+  if (r.error) return 3;
+  if (r.approved) return 2;
+  return r.needsReview ? 0 : 1;
+}
+
+/** Courses that need review first (MAJOR before MINOR, then more open items first), then the rest. */
+export function buildQueue(entries: QueueInput[]): QueueRow[] {
+  const tier = (r: QueueRow): number => (r.topTier ? TIER_RANK[r.topTier] : 2);
+  return entries
+    .map(rowFor)
+    .sort((a, b) => group(a) - group(b) || tier(a) - tier(b) || b.openItems - a.openItems || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+}

@@ -1,0 +1,92 @@
+import { describe, it, expect } from "vitest";
+import { emptyOverrides, applyDecision, makeDecision, isItemOpen, openItems, nextOpenIndex, withApproval, decisionFor } from "../reducer";
+import { sortItems } from "../queue";
+import { miniReview, K1, poly } from "./helpers";
+import type { OverrideDoc } from "../types";
+
+const T0 = "2026-11-20T10:00:00.000Z";
+const T1 = "2026-11-20T10:05:00.000Z";
+const review = miniReview();
+const item = (id: string) => review.items.find((i) => i.id === id)!;
+
+describe("makeDecision", () => {
+  it("builds each action and checks it", () => {
+    const c = makeDecision(item("a"), "choose", { candidateId: "osm" }, T0);
+    expect(c).toEqual({ ok: true, decision: { itemId: "a", hole: 2, action: "choose", candidateId: "osm", geometry: null, note: "", at: T0 } });
+    expect(makeDecision(item("a"), "choose", { candidateId: "ghost" }, T0).ok).toBe(false);
+    expect(makeDecision(item("b"), "choose", { candidateId: "osm" }, T0).ok).toBe(false);
+    const r = makeDecision(item("a"), "redraw", { geometry: poly() }, T0);
+    expect(r.ok && r.decision.geometry).toEqual(poly());
+    expect(makeDecision(item("a"), "redraw", { geometry: null }, T0).ok).toBe(false);
+    expect(makeDecision(item("b"), "accept", {}, T0).ok).toBe(true);
+    expect(makeDecision(item("b"), "reject", { note: "why" }, T0)).toMatchObject({ ok: true, decision: { note: "why" } });
+  });
+});
+
+describe("applyDecision", () => {
+  const acc = (id: string) => { const m = makeDecision(item(id), "accept", {}, T0); if (!m.ok) throw new Error(m.error); return m.decision; };
+  it("adds, and replaces the decision for the same item (one per item)", () => {
+    let doc = emptyOverrides(K1);
+    doc = applyDecision(doc, acc("b"), T0);
+    const ch = makeDecision(item("a"), "choose", { candidateId: "model" }, T1);
+    if (!ch.ok) throw new Error();
+    doc = applyDecision(doc, ch.decision, T1);
+    expect(doc.decisions.map((d) => d.itemId)).toEqual(["b", "a"]);
+    const rej = makeDecision(item("b"), "reject", {}, T1);
+    if (!rej.ok) throw new Error();
+    doc = applyDecision(doc, rej.decision, T1);
+    expect(doc.decisions).toHaveLength(2);
+    expect(decisionFor(doc, "b")?.action).toBe("reject");
+    expect(doc.updatedAt).toBe(T1);
+  });
+  it("does not mutate its input and clears approval", () => {
+    const before = { ...emptyOverrides(K1), courseApproved: true, approvedAt: T0 };
+    const copy = JSON.stringify(before);
+    const after = applyDecision(before, acc("b"), T1);
+    expect(JSON.stringify(before)).toBe(copy);
+    expect(after.courseApproved).toBe(false);
+    expect(after.approvedAt).toBeNull();
+  });
+});
+
+describe("open items", () => {
+  it("an item is open until it has a non-reject decision", () => {
+    let doc = emptyOverrides(K1);
+    expect(openItems(review, doc).map((i) => i.id).sort()).toEqual(["a", "b", "c"]);
+    const m = makeDecision(item("b"), "reject", {}, T0); if (!m.ok) throw new Error();
+    doc = applyDecision(doc, m.decision, T0);
+    expect(isItemOpen(doc, "b")).toBe(true);
+    const m2 = makeDecision(item("b"), "accept", {}, T0); if (!m2.ok) throw new Error();
+    doc = applyDecision(doc, m2.decision, T0);
+    expect(isItemOpen(doc, "b")).toBe(false);
+    expect(openItems(review, doc)).toHaveLength(2);
+  });
+});
+
+describe("nextOpenIndex", () => {
+  const sorted = sortItems(review.items); // b, c, a
+  it("moves to the next open item, wraps, and stays when nothing else is open", () => {
+    let doc = emptyOverrides(K1);
+    expect(nextOpenIndex(sorted, doc, 0)).toBe(1);
+    expect(nextOpenIndex(sorted, doc, 2)).toBe(0);
+    for (const id of ["c", "a"]) { const m = makeDecision(item(id), "accept", {}, T0); if (!m.ok) throw new Error(); doc = applyDecision(doc, m.decision, T0); }
+    expect(nextOpenIndex(sorted, doc, 1)).toBe(0); // only b left
+    expect(nextOpenIndex(sorted, doc, 0)).toBeNull(); // b is current, nothing else open
+    const m = makeDecision(item("b"), "accept", {}, T0); if (!m.ok) throw new Error();
+    doc = applyDecision(doc, m.decision, T0);
+    expect(nextOpenIndex(sorted, doc, 0)).toBeNull();
+  });
+});
+
+describe("withApproval", () => {
+  it("refuses while items are open, stamps approvedAt once, and can unapprove", () => {
+    const doc = emptyOverrides(K1);
+    expect(withApproval(review, doc, true, T0).ok).toBe(false);
+    let full = doc;
+    for (const id of ["a", "b", "c"]) { const m = makeDecision(item(id), "accept", {}, T0); if (!m.ok) throw new Error(); full = applyDecision(full, m.decision, T0); }
+    const ok = withApproval(review, full, true, T1);
+    expect(ok.ok && ok.doc).toMatchObject({ courseApproved: true, approvedAt: T1 });
+    const un = withApproval(review, (ok as { doc: OverrideDoc }).doc, false, T1);
+    expect(un.ok && un.doc).toMatchObject({ courseApproved: false, approvedAt: null });
+  });
+});

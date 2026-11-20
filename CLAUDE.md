@@ -223,6 +223,13 @@ src/app/local/
   api/scorecard/search  GET ?q=&lat=&lng=  OpenGolfAPI course search (proximity-ranked near the course centre)
   api/scorecard/course/[id] GET            normalized scorecard preview (par/handicap/yards per hole, tees, rating/slope)
   api/scorecard/apply/[key] POST {id}      merge into runDir/input/<key>.json (Generate prefers it) AND the generated JSON
+  api/review/queue                         GET   review-pack list, ordered MAJOR courses first, then MINOR, then more open items (review queue; reads $LOCAL_REVIEW_RUN_ROOT)
+  api/review/course/[key]                  GET   review.json + qc summary + course data (no elevation) + current overrides
+  api/review/course/[key]/layer/[name]     GET   only files named in review.json `layers` (aerial | hillshade | osm), content type by extension, no symlink escape
+  api/review/course/[key]/overrides        PUT   {decisions, courseApproved}; strict validation (400), keeps `<key>.prev.json`; the ONLY file the review queue writes
+  review, review/[key]  pages: queue (J/K/Enter) and one-item-at-a-time review (1-9 choose, D redraw, A accept, X reject, J/K or arrows next/prev, H hillshade, O OSM, T aerial, B basemap, Enter approve the course)
+  _components/review/   ReviewQueue · ReviewApp (reuses admin CourseMap, extended with optional `overlays` image sources and `outlinesFC`)
+  (lib)  review/        pure + unit-tested: types, paths (root containment, key + layer-file guards), parse (review.json + override validators), queue, reducer, mapdata; server.ts SERVER-ONLY fs
   course/[key]/strategy/[runId]   page: strategy review/edit (holes | NAIP map with draggable shot targets | shot list, flags, rule changes); Save → PUT strategy, then "Rebuild book with this plan" → POST book with playbook + inputsDir; linked from BookPanel's run cards ("Review strategy", "edited plan" chip)
   _components/strategy/ StrategyApp · StrategyMap · HoleList · ShotPanel
   _components/          CoursePicker · RunPanel · ScorecardPanel · LocalCourseView (reuses admin CourseMap/mapdata/Panels + edit.ts)
@@ -265,6 +272,13 @@ the map shows the result; edits use the same reducers as `/admin` and "Save to d
 (previous file kept as `<key>.prev.json`) → Export builds the `.playbook` with the app's own
 import + export code (`iOS/PlaybookTests/Helpers/PlaybookArchiveExportTool.swift`; needs a booted
 simulator) → download → AirDrop to a phone. The **Print book** panel (below Export) builds the 40-page book from the generated JSON (GolfAPI id prefilled from the JSON's `apiCourseId`), shows the contact sheet, lets you mark `owner_ok` per review row and release the PDF. Env overrides: `PLAYBOOK_ROOT`, `LOCAL_FLOW_OUT_ROOT` (`LOCAL_FLOW_OUT_ROOT` defaults to `~/playbook-local`).
+
+**Review queue** (`/local/review`) checks flagged holes from a batch's review packs: pick the right green outline among the
+candidates (or redraw it), approve, next. Setting: `LOCAL_REVIEW_RUN_ROOT` = absolute path of a batch out-root (no default; the
+API answers 503 until set). Layout under it: `runs/<key>/cache/<key>.json`, `runs/<key>/qc.json`, `runs/<key>/review/review.json`
+(+ the image/GeoJSON files it names) are READ ONLY; decisions go to `overrides/<key>.json` beside `runs/`, never into a run
+folder. Private course data: nothing here touches `/admin`, S3 or Amplify. A small fixture root for tests and manual checks is in
+`src/lib/localflow/review/__tests__/fixtures/root` (copy it first; the tool writes `overrides/` next to `runs/`).
 
 ## Components
 

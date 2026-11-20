@@ -1,0 +1,15 @@
+{
+ "verdict": "HOLD",
+ "findings": [
+  {
+   "code": "NO_GREEN",
+   "hole": 7,
+   "msg": "hole 7 has no green polygon"
+  },
+  {
+   "code": "TEE_OFF_HOLE",
+   "hole": 3,
+   "msg": "tee point far from tee polygon"
+  }
+ ]
+}
