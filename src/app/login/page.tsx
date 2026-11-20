@@ -86,9 +86,9 @@ function AuthenticatedContent({
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
             <CheckCircleIcon className="h-8 w-8 text-primary" />
           </div>
-          <h2 className="mt-4 text-xl font-bold">Connected to Backend!</h2>
+          <h2 className="mt-4 text-xl font-bold">You are signed in.</h2>
           <p className="mt-2 text-sm text-muted-foreground">
-            Successfully authenticated with AWS Amplify
+            Your account is ready.
           </p>
 
           <div className="mt-6 w-full space-y-3 rounded-lg bg-muted/50 p-4 text-left text-sm">

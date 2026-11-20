@@ -51,7 +51,7 @@ export default function GetPage() {
         </h1>
 
         <p className="mt-3 text-base leading-snug" style={{ color: "#F5F1E6" }}>
-          Aim for your miss; not a miracle.
+          Aim for your miss, not a miracle.
         </p>
 
         <p className="mt-2 text-sm" style={{ color: "#D7DDCB" }}>

@@ -41,7 +41,7 @@ const golferGets = [
   "A free app — no fee, no subscription",
   "Clean by default, or carrying only your promos",
   "Works offline, on every hole",
-  "Smarter rounds, lower scores",
+  "Where to aim and where to miss on every hole",
 ];
 
 const courseGets = [

@@ -4,7 +4,7 @@ import Image from "next/image";
 import { ArrowLeftIcon, MailIcon, FileTextIcon, ShieldIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { canonical, OG_IMAGE } from "@/lib/seo";
+import { canonical, OG_IMAGE, OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH } from "@/lib/seo";
 
 const supportTitle = "Golf Playbook Support — Help, Contact, and FAQs";
 const supportDescription =
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     description: supportDescription,
     url: "/support",
     type: "website",
-    images: [{ url: OG_IMAGE, width: 1200, height: 630, alt: supportTitle }],
+    images: [{ url: OG_IMAGE, width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: supportTitle }],
   },
   twitter: {
     card: "summary_large_image",
@@ -154,8 +154,8 @@ export default function SupportPage() {
               <div>
                 <h3 className="font-medium">How do I print my playbook?</h3>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Open your playbook, tap the share button, and select &ldquo;Print&rdquo; to
-                  generate a print-ready PDF.
+                  Open your playbook and tap Print. Choose a layout. Check each hole, then tap
+                  Save PDF.
                 </p>
               </div>
               <div>

@@ -21,7 +21,6 @@ const playerGets = [
   "Hole-by-hole strategy with distances",
   "Hazard and miss zones, color-coded",
   "Wind compensation chart",
-  "A scorecard worth keeping",
   "Your tournament and course branding",
 ];
 
@@ -82,9 +81,6 @@ export default function TournamentsPage() {
                 Request a Quote
                 <ArrowRightIcon className="h-4 w-4" />
               </a>
-              <Link href="/images/print/samples/SampleYardage.pdf" target="_blank" rel="noopener noreferrer" className="flex h-12 items-center rounded-lg border px-8 text-base font-medium" style={{ borderColor: "rgba(245,197,24,0.5)", color: CREAM }}>
-                See a sample
-              </Link>
             </div>
             <p className="mt-12 font-display text-lg italic" style={{ color: "rgba(245,241,230,0.65)" }}>Plan it. Play it. Keep it.</p>
           </BlurFade>
@@ -201,7 +197,7 @@ export default function TournamentsPage() {
           </BlurFade>
           <BlurFade delay={0.3}>
             <p className="mt-10 text-sm" style={{ color: INK_SOFT }}>
-              Pocket-sized for easy use on the course. Minimum 50 books — usually one per player, plus spares for sponsors and staff.
+              Pocket-sized for easy use on the course. Minimum 100 books. Usually one per player, plus spares for staff.
             </p>
           </BlurFade>
         </div>
