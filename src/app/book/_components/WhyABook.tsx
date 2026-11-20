@@ -16,7 +16,6 @@ export function WhyABook() {
             sizes="300px"
             className="h-auto w-full rounded-md shadow-[0_16px_36px_rgba(20,28,23,0.25)]"
           />
-          <figcaption className="text-center text-[13px] text-book-muted">{WHY_A_BOOK.photoPlaceholder}</figcaption>
         </figure>
         <div className="flex min-w-0 flex-col gap-4">
           <p className="font-book-display text-[28px] font-bold leading-[1.15] text-book-green sm:text-[30px]">

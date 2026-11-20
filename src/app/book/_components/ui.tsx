@@ -26,10 +26,11 @@ export function Eyebrow({ className, children }: { className?: string; children:
 /** The one call to action. Opens the Shopify URL for the picked course (see src/lib/book/catalog.ts). */
 export function BuyButton({ className, size = "lg" }: { className?: string; size?: "lg" | "md" }) {
   const { buyUrl, shop } = useBookStore();
+  // No dead button: while the buy link is still a placeholder the button stays hidden.
+  if (shop.isBuyUrlPlaceholder) return null;
   return (
     <a
       href={buyUrl}
-      data-placeholder={shop.isBuyUrlPlaceholder || undefined}
       className={cn(
         "inline-flex items-center justify-center whitespace-nowrap rounded-md bg-book-yellow font-book-display font-extrabold tracking-[0.04em] text-book-green transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-book-yellow/50",
         size === "lg" ? "h-14 px-7 text-[22px]" : "h-11 px-3.5 text-[17px]",
