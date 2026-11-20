@@ -35,7 +35,7 @@ const homeFaqs = [
   {
     question: "What is Golf Playbook?",
     answer:
-      "Golf Playbook is a strategy GPS app for golfers. It builds a personal playbook for every hole — color-coded risk zones, AI caddie, weather-compensated dispersion, aim lines for draws and fades — so you know exactly where to aim before you swing.",
+      "Golf Playbook is a strategy GPS app for golfers. It builds a personal playbook for every hole: color-coded risk zones, caddie advice, weather-compensated dispersion and aim lines for draws and fades. You know where to aim before you swing.",
   },
   {
     question: "Is Golf Playbook free?",
@@ -87,7 +87,7 @@ const testimonials = [
 
 const benefits = [
   "Unlimited playbooks",
-  "AI Caddie",
+  "Caddie advice",
   "Works offline",
   "Risk zones on every hole",
 ];
@@ -407,10 +407,10 @@ export default function Home() {
                 <CardContent className="flex h-full flex-col p-8">
                   <h3 className="text-2xl font-bold">The free app</h3>
                   <p className="mt-3 text-muted-foreground">
-                    Strategy, GPS, color-coded risk zones, and an AI caddie. Free to download. Works offline.
+                    Strategy, GPS, color-coded risk zones and caddie advice. Free to download. Works offline.
                   </p>
                   <ul className="mt-6 space-y-2 text-sm">
-                    {["Risk zones on every hole", "AI Caddie", "Unlimited playbooks", "Works offline"].map((b) => (
+                    {["Risk zones on every hole", "Caddie advice", "Unlimited playbooks", "Works offline"].map((b) => (
                       <li key={b} className="flex items-center gap-2">
                         <CheckIcon className="h-4 w-4 text-primary" />
                         {b}

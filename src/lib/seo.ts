@@ -17,14 +17,14 @@ export const OG_IMAGE_ALT = "Golf Playbook, the strategy GPS app for golfers";
 export const DEFAULT_LOCALE = "en_US";
 
 export const PRIMARY_DESCRIPTION =
-  "Golf Playbook shows where to aim and where to miss on every hole. Plan before the round with color-coded risk zones and an AI caddie. Print a pocket yardage book, and play with the same plan on your phone.";
+  "Golf Playbook shows where to aim and where to miss on every hole. Plan before the round with color-coded risk zones and caddie advice. Print a pocket yardage book, and play with the same plan on your phone.";
 
 export const PRIMARY_KEYWORDS = [
   "golf playbook",
   "golf strategy app",
   "golf GPS app",
   "golf course management app",
-  "AI golf caddie",
+  "golf caddie app",
   "golf yardage book app",
   "pre-round planning",
   "golf shot dispersion",
