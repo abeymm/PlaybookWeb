@@ -44,7 +44,7 @@ const homeFaqs = [
   {
     question: "Which courses does Golf Playbook cover?",
     answer:
-      "Roughly the top half of US courses by play volume are mapped today. You can request a course from inside the app if yours isn't yet supported.",
+      "Golf Playbook covers US courses. Your course is not there? Ask for it in the app.",
   },
   {
     question: "Does Golf Playbook work offline?",
@@ -52,9 +52,9 @@ const homeFaqs = [
       "Yes. Once your playbook is downloaded, it works without a network connection during the round.",
   },
   {
-    question: "How is Golf Playbook different from Arccos or 18Birdies?",
+    question: "How is Golf Playbook different from other golf apps?",
     answer:
-      "Arccos and 18Birdies are primarily shot trackers focused on post-round stats. Golf Playbook is built for pre-round strategy: color-coded risk zones, weather-compensated dispersion, aim lines, and printable yardage books are included on every hole.",
+      "Golf Playbook plans the shot before you hit it. It shows where to aim and where to miss.",
   },
   {
     question: "I'm a golf parent / coach — is this for me?",
@@ -222,7 +222,7 @@ export default function Home() {
             <div className="mt-12 flex flex-wrap items-center justify-center gap-6 text-sm text-muted-foreground md:gap-8">
               <div className="flex items-center gap-2">
                 <TargetIcon className="h-4 w-4 text-primary" />
-                <span>~9,000 US courses</span>
+                <span>Built for US courses</span>
               </div>
               <Separator orientation="vertical" className="hidden h-4 md:block" />
               <div className="flex items-center gap-2">
@@ -271,7 +271,7 @@ export default function Home() {
                   </div>
                   <h3 className="text-2xl font-bold">See danger instantly</h3>
                   <p className="mt-2 text-muted-foreground">
-                    Red, amber, green zones show where trouble lurks. ~7,000 US courses get a full distance + risk-based strategy. Another ~2,000 get a distance-only strategy.
+                    Red, amber and green zones show where the trouble is on each hole.
                   </p>
                 </div>
                 {/* TODO(assets): Replace with dedicated amateur-aim vs smart-aim images when available */}
@@ -287,18 +287,6 @@ export default function Home() {
                   />
                 </div>
               </div>
-            </div>
-          </BlurFade>
-
-          <BlurFade delay={0.3}>
-            <div className="mt-8 text-center">
-              <Link
-                href="/compare"
-                className="inline-flex items-center gap-2 text-base font-semibold text-foreground underline underline-offset-4 decoration-primary/40 transition-colors hover:decoration-primary md:text-lg"
-              >
-                How we stack up against Arccos, 18Birdies, and Grint
-                <ArrowRightIcon className="h-3.5 w-3.5" />
-              </Link>
             </div>
           </BlurFade>
         </div>
@@ -418,7 +406,7 @@ export default function Home() {
                 <CardContent className="flex h-full flex-col p-8">
                   <h3 className="text-2xl font-bold">The free app</h3>
                   <p className="mt-3 text-muted-foreground">
-                    Strategy, GPS, color-coded risk zones, and an AI caddie — free forever, and it works offline.
+                    Strategy, GPS, color-coded risk zones, and an AI caddie. Free to download. Works offline.
                   </p>
                   <ul className="mt-6 space-y-2 text-sm">
                     {["Risk zones on every hole", "AI Caddie", "Unlimited playbooks", "Works offline"].map((b) => (

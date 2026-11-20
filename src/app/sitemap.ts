@@ -11,7 +11,6 @@ const publicRoutes: Array<{
   { path: "/", changeFrequency: "weekly", priority: 1.0 },
   { path: "/get", changeFrequency: "yearly", priority: 0.8 },
   { path: "/book", changeFrequency: "weekly", priority: 0.9 },
-  { path: "/compare", changeFrequency: "monthly", priority: 0.9 },
   { path: "/for-courses", changeFrequency: "monthly", priority: 0.8 },
   { path: "/for-tournaments", changeFrequency: "monthly", priority: 0.8 },
   { path: "/print", changeFrequency: "monthly", priority: 0.7 },

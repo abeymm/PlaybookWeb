@@ -15,6 +15,8 @@ import {
   PRIMARY_KEYWORDS,
   OG_IMAGE,
   OG_IMAGE_ALT,
+  OG_IMAGE_HEIGHT,
+  OG_IMAGE_WIDTH,
   TWITTER_HANDLE,
   DEFAULT_LOCALE,
   APP_STORE_ID,
@@ -83,8 +85,8 @@ export const metadata: Metadata = {
     images: [
       {
         url: OG_IMAGE,
-        width: 1200,
-        height: 630,
+        width: OG_IMAGE_WIDTH,
+        height: OG_IMAGE_HEIGHT,
         alt: OG_IMAGE_ALT,
       },
     ],

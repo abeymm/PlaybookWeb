@@ -9,12 +9,15 @@ export const APP_NAME = "Golf Playbook: Strategy GPS";
 export const APP_STORE_ID = "1557162395";
 export const APP_STORE_URL = `https://apps.apple.com/us/app/golf-playbook/id${APP_STORE_ID}`;
 export const TWITTER_HANDLE = "@GolfPlaybookApp";
-export const OG_IMAGE = "/images/logo3d.png"; // 1200x630 recommended; swap when a dedicated OG asset is ready
-export const OG_IMAGE_ALT = "Golf Playbook — strategy GPS app for golfers";
+export const OG_IMAGE = "/images/logo3d.png";
+/** Real pixel size of OG_IMAGE (public/images/logo3d.png). Update both together. */
+export const OG_IMAGE_WIDTH = 657;
+export const OG_IMAGE_HEIGHT = 657;
+export const OG_IMAGE_ALT = "Golf Playbook, the strategy GPS app for golfers";
 export const DEFAULT_LOCALE = "en_US";
 
 export const PRIMARY_DESCRIPTION =
-  "Golf Playbook is the strategy GPS app for golfers, parents, and coaches. Plan every shot with color-coded risk zones, AI caddie, weather-compensated dispersion, and personal updatable playbooks. Lower your score with smarter pre-round planning.";
+  "Golf Playbook shows where to aim and where to miss on every hole. Plan before the round with color-coded risk zones and an AI caddie. Print a pocket yardage book, and play with the same plan on your phone.";
 
 export const PRIMARY_KEYWORDS = [
   "golf playbook",
@@ -23,12 +26,10 @@ export const PRIMARY_KEYWORDS = [
   "golf course management app",
   "AI golf caddie",
   "golf yardage book app",
-  "golf rangefinder app",
   "pre-round planning",
   "golf shot dispersion",
   "course strategy",
   "golf shot planner",
-  "lower your handicap app",
 ];
 
 /**

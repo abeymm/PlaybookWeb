@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { breadcrumbSchema, webPageSchema } from "@/lib/structuredData";
-import { canonical, OG_IMAGE } from "@/lib/seo";
+import { canonical, OG_IMAGE, OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH } from "@/lib/seo";
 
 const title = "Get Golf Playbook";
 const description =
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     description,
     url: path,
     type: "website",
-    images: [{ url: OG_IMAGE, width: 1200, height: 630, alt: title }],
+    images: [{ url: OG_IMAGE, width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: title }],
   },
   twitter: {
     card: "summary_large_image",
