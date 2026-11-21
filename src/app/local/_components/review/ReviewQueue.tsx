@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Chip } from "@/app/admin/_components/ui";
 import { cn } from "@/lib/utils";
-import { queueCounts, visibleRows } from "@/lib/localflow/review/queue";
+import { isApprovedHeld, queueCounts, visibleRows } from "@/lib/localflow/review/queue";
 import type { QueueRow } from "@/lib/localflow/review/types";
 
 const TIER_CLASS: Record<string, string> = {
@@ -82,7 +82,7 @@ export default function ReviewQueue() {
               <tr
                 key={r.key}
                 onClick={() => !r.error && router.push(`/local/review/${encodeURIComponent(r.key)}`)}
-                className={cn("cursor-pointer border-b border-border/60", i === focus && "bg-accent", r.approved && "opacity-60")}
+                className={cn("cursor-pointer border-b border-border/60", i === focus && "bg-accent", r.approved && !r.needsReview && "opacity-60")}
               >
                 <td className="py-1.5 pr-3 font-medium">{r.name}{r.error && <div className="text-xs font-normal text-red-600">{r.error}</div>}</td>
                 <td className="pr-3">{r.state}</td>
@@ -90,7 +90,7 @@ export default function ReviewQueue() {
                 <td className="pr-3">{r.topTier ? <Chip className={TIER_CLASS[r.topTier]}>{r.topTier}</Chip> : "–"}</td>
                 <td className="pr-3 tabular-nums">{r.openItems}</td>
                 <td className="pr-3 tabular-nums">{r.decidedItems}/{r.totalItems}</td>
-                <td>{r.error ? "unreadable" : r.approved ? "approved" : !r.needsReview ? "nothing flagged" : r.openItems === 0 ? "ready to approve" : "needs review"}</td>
+                <td>{r.error ? "unreadable" : isApprovedHeld(r) ? "Approved, still held" : r.approved ? "approved" : !r.needsReview ? "nothing flagged" : r.openItems === 0 ? "ready to approve" : "needs review"}</td>
               </tr>
             ))}
           </tbody>

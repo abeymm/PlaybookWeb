@@ -16,11 +16,13 @@ import type { Coordinate, FeatureClass, OSMCourse } from "@/lib/coursedata/types
 import { cn } from "@/lib/utils";
 import { buildOutlinesFC, candidateColor, itemBbox, vendorPointList } from "@/lib/localflow/review/mapdata";
 import { aerialViews, badgeLabel, cycleView } from "@/lib/localflow/review/aerialYears";
+import { isDecidable, isDecisionUsable } from "@/lib/localflow/review/parse";
 import { sortItems } from "@/lib/localflow/review/queue";
 import { groupFindingsByTier } from "@/lib/localflow/review/qc";
 import { applyDecision, decisionFor, makeDecision, nextOpenIndex, openItems, withApproval, type DecisionOpts } from "@/lib/localflow/review/reducer";
 import type { CoursePayload, Decision, DecisionAction, OverrideDoc, QueueRow, ReviewItem } from "@/lib/localflow/review/types";
 
+const HELD_LINE = "This cannot be decided here. The course stays held until the pipeline problem is fixed and the course is rerun.";
 const VISIBLE = new Set<FeatureClass>(ACTIVE_CLASSES.filter((c) => c !== "rough"));
 const TIER_CLASS: Record<string, string> = {
   MAJOR: "border-red-400 bg-red-100 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300",
@@ -136,6 +138,10 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   const decide = useCallback(
     (action: DecisionAction, opts: DecisionOpts = {}) => {
       if (!item || !doc || !review) return;
+      if (!isDecidable(item)) {
+        setMessage(HELD_LINE);
+        return;
+      }
       const now = new Date().toISOString();
       const made = makeDecision(item, action, opts, now);
       if (!made.ok) {
@@ -194,10 +200,12 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
       else if (k === "k" || e.key === "ArrowUp" || e.key === "ArrowLeft") go(-1);
       else if (/^[1-9]$/.test(e.key)) {
         const c = item?.candidates[Number(e.key) - 1];
-        if (c) decide("choose", { candidateId: c.id });
+        if (c && item && !isDecidable(item)) setMessage(HELD_LINE);
+        else if (c) decide("choose", { candidateId: c.id });
         else setMessage(item?.candidates.length ? `No candidate ${e.key}.` : "This item has no candidates; use A or X.");
       } else if (k === "d") {
-        if (item?.kind === "flag" && item.candidates.length === 0) setMessage("Redraw is for polygon items; use A or X.");
+        if (item && !isDecidable(item)) setMessage(HELD_LINE);
+        else if (item?.kind !== "green") setMessage("Redraw is only for green items; use A or X.");
         else {
           setMode("draw");
           setMessage(null);
@@ -266,7 +274,9 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   if (!data || !review || !doc) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
 
   const openCount = openItems(review, doc).length;
-  const decided = review.items.length - openCount;
+  const heldCount = review.items.filter((i) => !isDecidable(i)).length;
+  const decided = review.items.length - openCount - heldCount;
+  const stillHeld = doc.courseApproved && (review.needsReview || heldCount > 0);
   const qcForHole = data.qc?.findings.filter((f) => f.hole === item?.hole) ?? [];
 
   return (
@@ -331,8 +341,10 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
           </div>
           <div className="mt-1 text-base font-semibold">{review.courseName} <span className="font-normal text-muted-foreground">{review.state}</span></div>
           <div className="text-xs text-muted-foreground">
-            verdict {review.verdict} · {decided}/{review.items.length} decided · {openCount} open
-            {doc.courseApproved && <span className="ml-2 font-semibold text-green-600">APPROVED</span>}
+            verdict {review.verdict} · {decided}/{review.items.length} decided · {openCount} open{heldCount > 0 && <> · {heldCount} held</>}
+            {doc.courseApproved && (stillHeld
+              ? <span className="ml-2 font-semibold text-amber-600">Approved, still held: needs a rerun</span>
+              : <span className="ml-2 font-semibold text-green-600">APPROVED</span>)}
           </div>
           {data.warnings.concat(data.overridesWarnings).map((w, i) => (
             <div key={i} className="mt-1 text-xs text-amber-600">{w}</div>
@@ -363,7 +375,16 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
             </div>
             <div className="mt-1 text-xs text-muted-foreground">{item.codes.join(", ") || item.id}</div>
             <div className="mt-1 text-xs">
-              {decision ? <>Decision: <b>{decision.action}</b>{decision.candidateId ? ` ${decision.candidateId}` : ""}</> : <span className="text-red-600">Open</span>}
+              {!isDecidable(item) ? <span className="font-semibold text-amber-600">{HELD_LINE}</span>
+                : decision && isDecisionUsable(decision, item) ? <>Decision: <b>{decision.action}</b>{decision.candidateId ? ` ${decision.candidateId}` : ""}</>
+                : <span className="text-red-600">Open</span>}
+              {decision && !isDecidable(item) && <div className="text-muted-foreground">Stored decision kept in the file, not used: {decision.action}{decision.candidateId ? ` ${decision.candidateId}` : ""}.</div>}
+              {decision && isDecidable(item) && !isDecisionUsable(decision, item) && decision.action !== "reject" && (
+                <div className="text-amber-600">Stored decision ({decision.action}{decision.candidateId ? ` ${decision.candidateId}` : ", no candidate"}) can no longer be used here; decide again.</div>
+              )}
+              {isDecidable(item) && <div className="mt-1 text-muted-foreground">
+                {item.kind === "green" ? <><Key>1</Key>-<Key>9</Key> choose · <Key>D</Key> redraw · <Key>A</Key> accept the default · <Key>X</Key> reject</> : <><Key>A</Key> accept · <Key>X</Key> reject</>}
+              </div>}
             </div>
             {groupFindingsByTier(qcForHole).map((g) => {
               const lines = g.items.map((f, i) => (
@@ -384,6 +405,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
               {item.candidates.map((c, i) => (
                 <li key={c.id}>
                   <button
+                    disabled={!isDecidable(item)}
                     onClick={() => decide("choose", { candidateId: c.id })}
                     className={cn("flex w-full items-center gap-2 rounded border px-2 py-1 text-left", c.id === highlightId ? "border-foreground bg-accent" : "border-border")}
                   >
@@ -414,14 +436,15 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
         <ol className="flex flex-col gap-0.5 text-xs">
           {sorted.map((it, i) => {
             const d = decisionFor(doc, it.id);
-            const open = !d || d.action === "reject";
+            const held = !isDecidable(it);
+            const open = !held && (!d || !isDecisionUsable(d, it));
             return (
               <li key={it.id}>
                 <button onClick={() => { setIdx(i); setMessage(null); }} className={cn("flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left", i === idx && "bg-accent")}>
-                  <span className={cn("inline-block h-2 w-2 rounded-full", open ? (d ? "bg-orange-500" : "bg-red-500") : "bg-green-500")} />
+                  <span className={cn("inline-block h-2 w-2 rounded-full", held ? "bg-gray-400" : open ? (d ? "bg-orange-500" : "bg-red-500") : "bg-green-500")} />
                   <span>H{it.hole} {it.kind}</span>
                   <span className="text-muted-foreground">{it.tier}</span>
-                  <span className="ml-auto text-muted-foreground">{d ? d.action : ""}</span>
+                  <span className="ml-auto text-muted-foreground">{held ? "held" : d ? d.action : ""}</span>
                 </button>
               </li>
             );
@@ -429,7 +452,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
         </ol>
 
         <div className="mt-auto border-t border-border pt-2 text-xs leading-6 text-muted-foreground">
-          <div><Key>1</Key>-<Key>9</Key> choose candidate · <Key>D</Key> redraw · <Key>A</Key> accept · <Key>X</Key> reject</div>
+          <div><Key>1</Key>-<Key>9</Key> choose candidate · <Key>D</Key> redraw (green items) · <Key>A</Key> accept · <Key>X</Key> reject</div>
           <div><Key>J</Key>/<Key>K</Key> or arrows: next / previous item</div>
           <div><Key>Y</Key>/<Key>Shift+Y</Key> aerial year (next / previous)</div>
           <div><Key>T</Key> aerial · <Key>H</Key> hillshade · <Key>O</Key> OSM · <Key>B</Key> basemap · <Key>Esc</Key> cancel draw</div>
