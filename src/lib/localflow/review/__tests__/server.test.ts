@@ -121,6 +121,26 @@ describe("saveOverrides (temp copy, patch API)", () => {
 
 describe("decisions are never lost (regenerated pack)", () => {
   const file = (root: string) => path.join(root, "overrides", `${K1}.json`);
+  const read = (root: string) => JSON.parse(fs.readFileSync(file(root), "utf8"));
+  const patch = (rev: number, d: unknown) => ({ rev, decision: d });
+  it("keeps a stored redraw whose imageYear the regenerated pack no longer lists: on load and across a save; a NEW unlisted year is still 400", () => {
+    const root = copyFixture();
+    const red = { ...accept("h12-green", 12), action: "redraw", geometry: poly(-121.95, 36.567), imageYear: 2021 };
+    expect(saveOverrides(root, K1, patch(0, red), at).ok).toBe(true);
+    const stored = read(root).decisions[0];
+    const rv = path.join(root, "runs", K1, "review", "review.json");
+    const pack = JSON.parse(fs.readFileSync(rv, "utf8"));
+    pack.layers.aerialAlt = [];
+    fs.writeFileSync(rv, JSON.stringify(pack));
+    const loaded = loadCourse(root, K1);
+    expect(loaded.ok && loaded.payload.overrides?.decisions).toEqual([stored]);
+    expect(loaded.ok && loaded.payload.overrides?.orphaned).toEqual([]);
+    expect(saveOverrides(root, K1, patch(1, accept("h03-flag-TEE_OFF_HOLE", 3)), at).ok).toBe(true);
+    const after = read(root);
+    expect(after.decisions.find((d: { itemId: string }) => d.itemId === "h12-green")).toEqual(stored);
+    expect(after.orphaned).toEqual([]);
+    expect(saveOverrides(root, K1, patch(2, { ...red, itemId: "h07-green", hole: 7 }), at)).toMatchObject({ ok: false, status: 400 });
+  });
   it("keeps a decision whose candidate vanished, as orphaned, across TWO saves", () => {
     const root = copyFixture();
     saveOverrides(root, K1, { rev: 0, decision: { ...accept("h07-green", 7), action: "choose", candidateId: "osm", note: "looks right" } }, at);

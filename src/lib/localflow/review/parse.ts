@@ -259,13 +259,14 @@ export function validateDecisionForItem(d: unknown, item: ReviewItem): string | 
   }
 }
 
-export function validateDecision(d: unknown, review: ReviewDoc): string | null {
+/** `checkYear` false for a decision already stored: its imageYear is kept whatever the pack lists now. */
+export function validateDecision(d: unknown, review: ReviewDoc, checkYear = true): string | null {
   if (!isObj(d)) return "decision must be an object";
   const item = review.items.find((i) => i.id === d.itemId);
   if (!item) return `unknown item '${String(d.itemId).slice(0, 80)}'`;
   const err = validateDecisionForItem(d, item);
   if (err) return err;
-  if (d.imageYear !== undefined && !review.layers.aerialAlt.some((a) => a.year === d.imageYear)) {
+  if (checkYear && d.imageYear !== undefined && !review.layers.aerialAlt.some((a) => a.year === d.imageYear)) {
     return `imageYear ${String(d.imageYear)} is not an older aerial year of this course`;
   }
   return null;
@@ -314,7 +315,7 @@ export function parseOverrides(raw: unknown, review: ReviewDoc, mode: "strict" |
   const orphaned: OrphanedDecision[] = [...(orphanedRaw as OrphanedDecision[])];
   const byItem = new Map<string, Decision>();
   for (const [n, d] of raw.decisions.entries()) {
-    const err = validateDecision(d, review);
+    const err = validateDecision(d, review, false);
     if (err) {
       if (mode === "strict") return fail(`decisions[${n}]: ${err}`);
       warnings.push(`decision ${n} no longer matches this course and was set aside: ${err}`);
