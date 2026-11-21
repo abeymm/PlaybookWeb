@@ -291,7 +291,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
             onDrawComplete={(coords: Coordinate[]) => {
               setMode("view");
               const geometry: GeoJSON.Polygon = { type: "Polygon", coordinates: [closeRing(coordsToRing(coords))] };
-              decide("redraw", { geometry });
+              decide("redraw", { geometry, ...(view && !view.isCurrent && view.year !== null ? { imageYear: view.year } : {}) });
             }}
             onNaipError={() => setBasemap("osm")}
             points={points}
@@ -309,6 +309,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
         {mode === "draw" && (
           <div className="absolute left-1/2 top-3 -translate-x-1/2 rounded bg-black/80 px-3 py-1.5 text-sm text-white">
             Drawing the green: click each corner, click the first point or double-click to finish. <Key>Esc</Key> cancels.
+            {view && !view.isCurrent && view.year !== null && <div className="font-semibold" data-testid="draw-year-hint">Drawing on the {view.year} image, not the current one</div>}
           </div>
         )}
         {message && <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded bg-black/80 px-3 py-1.5 text-sm text-white">{message}</div>}

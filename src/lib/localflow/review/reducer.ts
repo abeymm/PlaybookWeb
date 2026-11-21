@@ -24,6 +24,8 @@ export function openItems(review: ReviewDoc, doc: OverrideDoc): ReviewItem[] {
 export interface DecisionOpts {
   candidateId?: string | null;
   geometry?: GeoJSON.Polygon | null;
+  /** Aerial year in view when it is not the current image; kept on a redraw only. */
+  imageYear?: number;
   note?: string;
 }
 
@@ -34,6 +36,7 @@ export function makeDecision(
     itemId: item.id, hole: item.hole, action,
     candidateId: action === "choose" ? (opts.candidateId ?? null) : null,
     geometry: action === "redraw" ? (opts.geometry ?? null) : null,
+    ...(action === "redraw" && opts.imageYear !== undefined ? { imageYear: opts.imageYear } : {}),
     note: opts.note ?? "", at: now,
   };
   const error = validateDecisionForItem(decision, item);

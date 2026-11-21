@@ -62,6 +62,8 @@ export interface Decision {
   action: DecisionAction;
   candidateId: string | null;
   geometry: GeoJSON.Polygon | null;
+  /** Redraw only: the older aerial year the polygon was traced on. Omitted when traced on the current image. */
+  imageYear?: number;
   note: string;
   at: string;
 }

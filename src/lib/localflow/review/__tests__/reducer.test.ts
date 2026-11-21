@@ -27,6 +27,16 @@ describe("makeDecision", () => {
     expect(makeDecision(item("b"), "accept", {}, T0).ok).toBe(true);
     expect(makeDecision(item("b"), "reject", { note: "why" }, T0)).toMatchObject({ ok: true, decision: { note: "why" } });
   });
+  it("carries imageYear only on a redraw made on an older image", () => {
+    const older = makeDecision(item("a"), "redraw", { geometry: poly(), imageYear: 2021 }, T0);
+    expect(older.ok && older.decision.imageYear).toBe(2021);
+    const cur = makeDecision(item("a"), "redraw", { geometry: poly() }, T0);
+    expect(cur.ok && "imageYear" in cur.decision).toBe(false);
+    const acc = makeDecision(item("b"), "accept", { imageYear: 2021 }, T0);
+    expect(acc.ok && "imageYear" in acc.decision).toBe(false);
+    const ch = makeDecision(item("a"), "choose", { candidateId: "osm", imageYear: 2021 }, T0);
+    expect(ch.ok && "imageYear" in ch.decision).toBe(false);
+  });
 });
 
 describe("applyDecision", () => {

@@ -236,6 +236,9 @@ export function validateDecisionForItem(d: unknown, item: ReviewItem): string | 
   if (d.note.length > MAX_NOTE) return `note too long (max ${MAX_NOTE})`;
   const cid = d.candidateId ?? null;
   const geo = d.geometry ?? null;
+  if (d.imageYear !== undefined && (d.action !== "redraw" || typeof d.imageYear !== "number" || !Number.isInteger(d.imageYear))) {
+    return "imageYear must be an integer and only belongs on a redraw";
+  }
   switch (d.action) {
     case "choose":
       if (typeof cid !== "string") return "candidateId is required for choose";
@@ -260,7 +263,12 @@ export function validateDecision(d: unknown, review: ReviewDoc): string | null {
   if (!isObj(d)) return "decision must be an object";
   const item = review.items.find((i) => i.id === d.itemId);
   if (!item) return `unknown item '${String(d.itemId).slice(0, 80)}'`;
-  return validateDecisionForItem(d, item);
+  const err = validateDecisionForItem(d, item);
+  if (err) return err;
+  if (d.imageYear !== undefined && !review.layers.aerialAlt.some((a) => a.year === d.imageYear)) {
+    return `imageYear ${String(d.imageYear)} is not an older aerial year of this course`;
+  }
+  return null;
 }
 
 function normalise(d: Record<string, unknown>): Decision {
@@ -270,6 +278,7 @@ function normalise(d: Record<string, unknown>): Decision {
     action: d.action as DecisionAction,
     candidateId: (d.candidateId as string | null | undefined) ?? null,
     geometry: (d.geometry as GeoJSON.Polygon | null | undefined) ?? null,
+    ...(typeof d.imageYear === "number" ? { imageYear: d.imageYear } : {}),
     note: d.note as string,
     at: d.at as string,
   };

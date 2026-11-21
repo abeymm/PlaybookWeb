@@ -134,6 +134,17 @@ describe("validateDecision", () => {
     expect(validateDecision(d({ note: "x".repeat(2001) }), review)).toMatch(/note/);
     expect(validateDecision("nope" as never, review)).toMatch(/object/);
   });
+  it("imageYear: only on redraw, only a year listed in layers.aerialAlt", () => {
+    const rv = miniReview();
+    rv.layers.aerialAlt = [{ file: "aerial_2021.jpg", corners: [[0, 0], [1, 0], [1, 1], [0, 1]], year: 2021 }] as never;
+    const redraw = (over: Record<string, unknown>) => d({ action: "redraw", candidateId: null, geometry: poly(), ...over } as Partial<Decision>);
+    expect(validateDecision(redraw({ imageYear: 2021 }), rv)).toBeNull();
+    expect(validateDecision(redraw({}), rv)).toBeNull();
+    for (const bad of [2020, 2021.5, "2021", null, NaN]) expect(validateDecision(redraw({ imageYear: bad }), rv), String(bad)).toMatch(/imageYear/);
+    expect(validateDecision(redraw({ imageYear: 2021 }), review)).toMatch(/imageYear/);
+    expect(validateDecision(d({ imageYear: 2021 } as Partial<Decision>), rv)).toMatch(/imageYear/);
+    expect(validateDecision(d({ action: "accept", candidateId: null, imageYear: 2021 } as Partial<Decision>), rv)).toMatch(/imageYear/);
+  });
 });
 
 describe("redraw polygon rules", () => {

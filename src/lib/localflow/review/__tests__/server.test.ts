@@ -90,6 +90,18 @@ describe("saveOverrides (temp copy, patch API)", () => {
     for (const b of bad) expect(saveOverrides(root, K1, b, at), JSON.stringify(b)).toMatchObject({ ok: false, status: 400 });
     expect(fs.existsSync(path.join(root, "overrides"))).toBe(false);
   });
+  it("saves imageYear on a redraw (year in aerialAlt), rejects any other year with 400, omits it when absent", () => {
+    const root = copyFixture();
+    const red = { ...accept("h12-green", 12), action: "redraw", geometry: poly(-121.95, 36.567) };
+    for (const bad of [2023, 1999, "2021"]) {
+      expect(saveOverrides(root, K1, patch(0, { ...red, imageYear: bad }), at), String(bad)).toMatchObject({ ok: false, status: 400 });
+    }
+    expect(fs.existsSync(path.join(root, "overrides"))).toBe(false);
+    expect(saveOverrides(root, K1, patch(0, { ...red, imageYear: 2021 }), at).ok).toBe(true);
+    expect(read(root).decisions[0].imageYear).toBe(2021);
+    expect(saveOverrides(root, K1, patch(1, red), at).ok).toBe(true);
+    expect("imageYear" in read(root).decisions[0]).toBe(false);
+  });
   it("accepts choose and redraw, then approval once nothing is open", () => {
     const root = copyFixture();
     saveOverrides(root, K1, patch(0, { ...accept("h07-green", 7), action: "choose", candidateId: "osm" }), at);
