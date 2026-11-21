@@ -35,9 +35,11 @@ export interface ReviewLayers {
   aerial: ImageLayer | null;
   hillshade: ImageLayer | null;
   osm: { file: string } | null;
+  /** Other years of the aerial, newest first (max 4). Files are exactly aerial_<year>.jpg. Possibly empty. */
+  aerialAlt: ImageLayer[];
 }
 
-export type LayerName = keyof ReviewLayers;
+export type LayerName = "aerial" | "hillshade" | "osm";
 export const LAYER_NAMES: readonly LayerName[] = ["aerial", "hillshade", "osm"];
 
 export interface ReviewDoc {

@@ -26,7 +26,7 @@ export const poly = (cx = -100, cy = 40): GeoJSON.Polygon => ({ type: "Polygon",
 export function miniReview(): ReviewDoc {
   return {
     schema: 1, courseKey: K1, courseName: "X", state: "TX", verdict: "HOLD", needsReview: true,
-    layers: { aerial: null, hillshade: null, osm: null },
+    layers: { aerial: null, hillshade: null, osm: null, aerialAlt: [] },
     items: [
       { id: "a", hole: 2, kind: "green", codes: [], tier: "MINOR", vendorPoints: {}, defaultCandidate: "model",
         candidates: [{ id: "model", source: "model", geometry: poly(), metrics: {} }, { id: "osm", source: "osm", geometry: poly(-100.001), metrics: {} }] },

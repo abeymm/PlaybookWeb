@@ -75,6 +75,41 @@ describe("parseReview", () => {
   });
 });
 
+describe("layers.aerialAlt", () => {
+  const withAlt = (alt: unknown) => { const d = clone(fixtureReview(K1)) as Json; if (alt === undefined) delete d.layers.aerialAlt; else d.layers.aerialAlt = alt; return d; };
+  const corners = () => (clone(fixtureReview(K1)) as Json).layers.aerial.corners;
+  const entry = (year: number, over: Record<string, unknown> = {}) => ({ file: `aerial_${year}.jpg`, corners: corners(), year, ...over });
+  it("is optional: absent, null and empty all give []", () => {
+    for (const v of [undefined, null, []]) {
+      const r = parseReview(withAlt(v), K1);
+      expect(r.ok && r.value.layers.aerialAlt).toEqual([]);
+    }
+  });
+  it("reads the fixture's 2021 image", () => {
+    const r = parseReview(fixtureReview(K1), K1);
+    expect(r.ok && r.value.layers.aerialAlt.map((a) => [a.year, a.file])).toEqual([[2021, "aerial_2021.jpg"]]);
+  });
+  it("keeps up to 4, newest first; the 5th is dropped with a warning", () => {
+    const r = parseReview(withAlt([entry(2015), entry(2021), entry(2019), entry(2017), entry(2013)]), K1);
+    expect(r.ok && r.value.layers.aerialAlt.map((a) => a.year)).toEqual([2021, 2019, 2017, 2015]);
+    expect(r.ok && r.warnings.join(" ")).toContain("2013");
+  });
+  it("drops a bad file name, duplicate year, the current year, or bad corners; the pack still loads", () => {
+    const alt = [entry(2021, { file: "../aerial_2021.jpg" }), entry(2019, { file: "other.jpg" }), entry(2017, { corners: [[0, 0]] }), entry(2015), entry(2015), entry(2023), entry(2011, { year: "x" })];
+    const r = parseReview(withAlt(alt), K1);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.layers.aerialAlt.map((a) => a.year)).toEqual([2015]);
+    expect(r.warnings.length).toBe(6);
+    expect(r.value.items).toHaveLength(3);
+  });
+  it("a non-array aerialAlt is a warning, not a failure", () => {
+    const r = parseReview(withAlt("nope"), K1);
+    expect(r.ok && r.value.layers.aerialAlt).toEqual([]);
+    expect(r.ok && r.warnings.length).toBe(1);
+  });
+});
+
 describe("validateDecision", () => {
   const review = miniReview();
   const at = "2026-11-20T10:00:00.000Z";

@@ -225,9 +225,9 @@ src/app/local/
   api/scorecard/apply/[key] POST {id}      merge into runDir/input/<key>.json (Generate prefers it) AND the generated JSON
   api/review/queue                         GET   review-pack list, ordered MAJOR courses first, then MINOR, then more open items (review queue; reads $LOCAL_REVIEW_RUN_ROOT)
   api/review/course/[key]                  GET   review.json + qc summary + course data (no elevation) + current overrides
-  api/review/course/[key]/layer/[name]     GET   only files named in review.json `layers` (aerial | hillshade | osm), content type by extension, no symlink escape
+  api/review/course/[key]/layer/[name]     GET   only files named in review.json `layers` (aerial | aerial_<year> | hillshade | osm; alt years come from `layers.aerialAlt`, max 4, files exactly aerial_<year>.jpg), content type by extension, no symlink escape
   api/review/course/[key]/overrides        PUT   {decisions, courseApproved}; strict validation (400), keeps `<key>.prev.json`; the ONLY file the review queue writes
-  review, review/[key]  pages: queue (J/K/Enter) and one-item-at-a-time review (1-9 choose, D redraw, A accept, X reject, J/K or arrows next/prev, H hillshade, O OSM, T aerial, B basemap, Enter approve the course)
+  review, review/[key]  pages: queue (J/K/Enter) and one-item-at-a-time review (1-9 choose, D redraw, A accept, X reject, J/K or arrows next/prev, H hillshade, O OSM, T aerial, Y / Shift+Y aerial year, B basemap, Enter approve the course)
   _components/review/   ReviewQueue · ReviewApp (reuses admin CourseMap, extended with optional `overlays` image sources and `outlinesFC`)
   (lib)  review/        pure + unit-tested: types, paths (root containment, key + layer-file guards), parse (review.json + override validators), queue, reducer, mapdata; server.ts SERVER-ONLY fs
   course/[key]/strategy/[runId]   page: strategy review/edit (holes | NAIP map with draggable shot targets | shot list, flags, rule changes); Save → PUT strategy, then "Rebuild book with this plan" → POST book with playbook + inputsDir; linked from BookPanel's run cards ("Review strategy", "edited plan" chip)

@@ -37,10 +37,17 @@ describe("layerFile", () => {
     aerial: { file: "aerial.jpg", corners: [[0, 1], [1, 1], [1, 0], [0, 0]], year: null },
     hillshade: null,
     osm: { file: "osm.geojson" },
+    aerialAlt: [{ file: "aerial_2021.jpg", corners: [[0, 1], [1, 1], [1, 0], [0, 0]], year: 2021 }],
   };
   it("serves only files named in layers, with a content type", () => {
     expect(layerFile(ROOT, K1, review, "aerial")).toEqual({ path: `${ROOT}/runs/${K1}/review/aerial.jpg`, contentType: "image/jpeg" });
     expect(layerFile(ROOT, K1, review, "osm")?.contentType).toBe("application/geo+json");
+  });
+  it("serves aerial_<year> only when the pack lists that year", () => {
+    expect(layerFile(ROOT, K1, review, "aerial_2021")).toEqual({ path: `${ROOT}/runs/${K1}/review/aerial_2021.jpg`, contentType: "image/jpeg" });
+    for (const bad of ["aerial_2019", "aerial_", "aerial_2021.jpg", "aerial_20210", "aerial_../x", "Aerial_2021", "aerial_ 2021"]) {
+      expect(layerFile(ROOT, K1, review, bad), bad).toBeNull();
+    }
   });
   it("refuses a null layer, an unknown name, or a file that escapes", () => {
     expect(layerFile(ROOT, K1, review, "hillshade")).toBeNull();

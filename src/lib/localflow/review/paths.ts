@@ -67,10 +67,14 @@ export function isSafeLayerFile(file: unknown): file is string {
   return typeof file === "string" && SAFE_LAYER_FILE.test(file) && !file.includes("..");
 }
 
+const ALT_NAME = /^aerial_(\d{4})$/;
+
 /** The on-disk file for a layer — only a layer named in review.json, only a plain file in review/. */
 export function layerFile(root: string, key: string, review: ReviewDoc, name: string): { path: string; contentType: string } | null {
-  if (!(LAYER_NAMES as readonly string[]).includes(name)) return null;
-  const layer = review.layers[name as LayerName];
+  const alt = ALT_NAME.exec(name);
+  const layer = alt
+    ? review.layers.aerialAlt.find((a) => a.year === Number(alt[1]) && a.file === `aerial_${alt[1]}.jpg`)
+    : (LAYER_NAMES as readonly string[]).includes(name) ? review.layers[name as LayerName] : null;
   if (!layer || !isSafeLayerFile(layer.file)) return null;
   const contentType = contentTypeFor(layer.file);
   if (!contentType) return null;

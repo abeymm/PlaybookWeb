@@ -15,6 +15,7 @@ import { closeRing, coordsToRing } from "@/lib/coursedata/geo";
 import type { Coordinate, FeatureClass, OSMCourse } from "@/lib/coursedata/types";
 import { cn } from "@/lib/utils";
 import { buildOutlinesFC, candidateColor, itemBbox, vendorPointList } from "@/lib/localflow/review/mapdata";
+import { aerialViews, badgeLabel, cycleView } from "@/lib/localflow/review/aerialYears";
 import { sortItems } from "@/lib/localflow/review/queue";
 import { groupFindingsByTier } from "@/lib/localflow/review/qc";
 import { applyDecision, decisionFor, makeDecision, nextOpenIndex, openItems, withApproval, type DecisionOpts } from "@/lib/localflow/review/reducer";
@@ -40,6 +41,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   const [doc, setDoc] = useState<OverrideDoc | null>(null);
   const [idx, setIdx] = useState(0);
   const [showAerial, setShowAerial] = useState(true);
+  const [viewIdx, setViewIdx] = useState(0);
   const [showHill, setShowHill] = useState(false);
   const [showOsm, setShowOsm] = useState(false);
   const [basemap, setBasemap] = useState<"naip" | "osm">("naip");
@@ -77,6 +79,8 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   const review = data?.review ?? null;
   const sorted = useMemo(() => (review ? sortItems(review.items) : []), [review]);
   const item: ReviewItem | undefined = sorted[idx];
+  const views = useMemo(() => (review ? aerialViews(review) : []), [review]);
+  const view = views[Math.min(viewIdx, Math.max(0, views.length - 1))];
 
   // The OSM outline layer is small; fetch it once when the pack names one.
   useEffect(() => {
@@ -203,12 +207,20 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
       else if (k === "h") setShowHill((v) => !v);
       else if (k === "o") setShowOsm((v) => !v);
       else if (k === "t") setShowAerial((v) => !v);
+      else if (k === "y") {
+        if (views.length < 2) setMessage("No other years for this course.");
+        else {
+          setViewIdx((i) => cycleView(i, views.length, e.shiftKey ? -1 : 1));
+          setShowAerial(true);
+          setMessage(null);
+        }
+      }
       else if (k === "b") setBasemap((b) => (b === "naip" ? "osm" : "naip"));
       else if (e.key === "Enter") void approve();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [review, sorted, item, mode, decide, approve]);
+  }, [review, sorted, item, mode, decide, approve, views]);
 
   // -- map inputs --
   const course = useMemo<OSMCourse | null>(() => {
@@ -232,10 +244,11 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   const overlays = useMemo(() => {
     const L = review?.layers;
     return {
-      aerial: L?.aerial ? { url: `${base}/layer/aerial`, corners: L.aerial.corners, visible: showAerial } : null,
+      // Only the year in view is requested (the image source is swapped in place); the browser cache keeps visited years.
+      aerial: view ? { url: `${base}/layer/${view.layerName}`, corners: view.layer.corners, visible: showAerial } : null,
       hillshade: L?.hillshade ? { url: `${base}/layer/hillshade`, corners: L.hillshade.corners, visible: showHill, opacity: 0.6 } : null,
     };
-  }, [review, base, showAerial, showHill]);
+  }, [review, base, showAerial, showHill, view]);
 
   if (loadError) return <div className="p-6"><div className="rounded border border-red-400 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">{loadError}</div><Link className="mt-3 inline-block text-sm underline" href="/local/review">Back to the queue</Link></div>;
   if (data?.overridesError) {
@@ -287,6 +300,11 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
           />
         ) : (
           <div className="p-6 text-sm text-muted-foreground">This pack has no items.</div>
+        )}
+        {view && (
+          <div className="absolute right-3 top-3 rounded bg-black/80 px-2.5 py-1 text-sm font-semibold text-white" data-testid="aerial-badge">
+            Aerial {badgeLabel(view)}{!showAerial && " (hidden)"}
+          </div>
         )}
         {mode === "draw" && (
           <div className="absolute left-1/2 top-3 -translate-x-1/2 rounded bg-black/80 px-3 py-1.5 text-sm text-white">
@@ -386,6 +404,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
 
         <div className="flex flex-wrap gap-1.5 text-xs">
           <button className={cn("rounded border px-2 py-1", showAerial && "bg-accent")} onClick={() => setShowAerial((v) => !v)} disabled={!review.layers.aerial}><Key>T</Key> aerial</button>
+          <button className="rounded border px-2 py-1" onClick={() => (views.length < 2 ? setMessage("No other years for this course.") : (setViewIdx((i) => cycleView(i, views.length, 1)), setShowAerial(true)))} disabled={views.length < 2}><Key>Y</Key> {views.length < 2 ? "no other years" : "other year"}</button>
           <button className={cn("rounded border px-2 py-1", showHill && "bg-accent")} onClick={() => setShowHill((v) => !v)} disabled={!review.layers.hillshade}><Key>H</Key> hillshade</button>
           <button className={cn("rounded border px-2 py-1", showOsm && "bg-accent")} onClick={() => setShowOsm((v) => !v)} disabled={!review.layers.osm}><Key>O</Key> OSM outline</button>
           <button className="rounded border px-2 py-1" onClick={() => setBasemap((b) => (b === "naip" ? "osm" : "naip"))}><Key>B</Key> basemap {basemap}</button>
@@ -411,6 +430,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
         <div className="mt-auto border-t border-border pt-2 text-xs leading-6 text-muted-foreground">
           <div><Key>1</Key>-<Key>9</Key> choose candidate · <Key>D</Key> redraw · <Key>A</Key> accept · <Key>X</Key> reject</div>
           <div><Key>J</Key>/<Key>K</Key> or arrows: next / previous item</div>
+          <div><Key>Y</Key>/<Key>Shift+Y</Key> aerial year (next / previous)</div>
           <div><Key>T</Key> aerial · <Key>H</Key> hillshade · <Key>O</Key> OSM · <Key>B</Key> basemap · <Key>Esc</Key> cancel draw</div>
           <div><Key>Enter</Key> approve the course (when nothing is open)</div>
         </div>

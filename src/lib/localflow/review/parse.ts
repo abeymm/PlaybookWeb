@@ -102,6 +102,46 @@ function imageLayer(v: unknown, name: string): ImageLayer | null | string {
   return { file: v.file, corners: c, year };
 }
 
+export const MAX_ALT_YEARS = 4;
+
+/** Optional list of other aerial years. A bad entry is dropped with a warning; the pack still loads. */
+function parseAerialAlt(v: unknown, current: ImageLayer | null, warnings: string[]): ImageLayer[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) {
+    warnings.push("layers.aerialAlt must be a list; ignored");
+    return [];
+  }
+  const out: ImageLayer[] = [];
+  const years = new Set<number>(current?.year != null ? [current.year] : []);
+  for (const [n, e] of v.entries()) {
+    const at = `layers.aerialAlt[${n}]`;
+    if (!isObj(e) || typeof e.year !== "number" || !Number.isInteger(e.year) || e.year < 1900 || e.year > 2100) {
+      warnings.push(`${at} dropped: year must be an integer`);
+      continue;
+    }
+    if (e.file !== `aerial_${e.year}.jpg`) {
+      warnings.push(`${at} (${e.year}) dropped: file must be exactly aerial_${e.year}.jpg`);
+      continue;
+    }
+    const c = corners(e.corners);
+    if (!c) {
+      warnings.push(`${at} (${e.year}) dropped: corners must be 4 [lon,lat] points`);
+      continue;
+    }
+    if (years.has(e.year)) {
+      warnings.push(`${at} (${e.year}) dropped: duplicate year`);
+      continue;
+    }
+    if (out.length >= MAX_ALT_YEARS) {
+      warnings.push(`${at} (${e.year}) dropped: at most ${MAX_ALT_YEARS} other years`);
+      continue;
+    }
+    years.add(e.year);
+    out.push({ file: e.file, corners: c, year: e.year });
+  }
+  return out.sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+}
+
 export function parseReview(raw: unknown, expectedKey?: string): Result<ReviewDoc> {
   const warnings: string[] = [];
   const fail = (error: string): Result<ReviewDoc> => ({ ok: false, error: `review.json: ${error}` });
@@ -125,7 +165,8 @@ export function parseReview(raw: unknown, expectedKey?: string): Result<ReviewDo
     if (!isObj(o) || !isSafeLayerFile(o.file)) return fail("layers.osm.file must be a plain file name");
     osm = { file: o.file };
   }
-  const layers: ReviewLayers = { aerial, hillshade, osm };
+  const aerialAlt = parseAerialAlt(raw.layers.aerialAlt, aerial, warnings);
+  const layers: ReviewLayers = { aerial, hillshade, osm, aerialAlt };
 
   if (!Array.isArray(raw.items)) return fail("items must be an array");
   const items: ReviewItem[] = [];

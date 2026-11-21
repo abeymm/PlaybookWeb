@@ -15,5 +15,5 @@ export async function GET(req: Request, ctx: { params: Promise<{ key: string; na
   const { key, name } = await ctx.params;
   const out = readLayerFile(r.root, key, name);
   if (!out.ok) return NextResponse.json({ error: out.error }, { status: out.status });
-  return new NextResponse(new Uint8Array(out.bytes), { headers: { "content-type": out.contentType, "cache-control": "no-store" } });
+  return new NextResponse(new Uint8Array(out.bytes), { headers: { "content-type": out.contentType, "cache-control": out.contentType.startsWith("image/") ? "private, max-age=600" : "no-store" } });
 }

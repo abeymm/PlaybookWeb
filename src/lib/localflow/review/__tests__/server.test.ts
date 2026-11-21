@@ -203,6 +203,22 @@ describe("symlinks are refused", () => {
   });
 });
 
+describe("readLayerFile: alt years", () => {
+  it("serves a listed alt year, refuses an unlisted one", () => {
+    expect(readLayerFile(FIXTURE_ROOT, K1, "aerial_2021")).toMatchObject({ ok: true, contentType: "image/jpeg" });
+    expect(readLayerFile(FIXTURE_ROOT, K1, "aerial_2019")).toMatchObject({ ok: false, status: 404 });
+    expect(readLayerFile(FIXTURE_ROOT, K2, "aerial_2021")).toMatchObject({ ok: false, status: 404 });
+  });
+  it("refuses an alt image that is a symlink out of review/", () => {
+    const root = copyFixture();
+    const link = path.join(root, "runs", K1, "review", "aerial_2021.jpg");
+    const outside = path.join(root, "secret.jpg"); fs.writeFileSync(outside, "s");
+    fs.renameSync(link, path.join(root, "moved.jpg"));
+    fs.symlinkSync(outside, link);
+    expect(readLayerFile(root, K1, "aerial_2021")).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
 describe("readLayerFile", () => {
   it("serves named layers with their content type, nothing else", () => {
     const a = readLayerFile(FIXTURE_ROOT, K1, "aerial");
