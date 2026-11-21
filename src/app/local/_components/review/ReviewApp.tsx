@@ -420,7 +420,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
                   </button>
                 </li>
               ))}
-              {item.candidates.length === 0 && <li className="text-xs text-muted-foreground">No candidates: accept (A) if the flag is fine, or reject (X).</li>}
+              {item.candidates.length === 0 && isDecidable(item) && <li className="text-xs text-muted-foreground">No candidates: accept (A) if the flag is fine, or reject (X).</li>}
             </ul>
           </div>
         )}
