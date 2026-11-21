@@ -212,7 +212,10 @@ export function parseReview(raw: unknown, expectedKey?: string): Result<ReviewDo
       if (candidates.some((c) => c.id === it.defaultCandidate)) defaultCandidate = it.defaultCandidate;
       else warnings.push(`item '${it.id}': defaultCandidate '${it.defaultCandidate}' is not a usable candidate`);
     }
-    items.push({ id: it.id, hole: it.hole, kind: it.kind, codes: codes as string[], tier: it.tier as Tier, vendorPoints, defaultCandidate, candidates });
+    items.push({
+      id: it.id, hole: it.hole, kind: it.kind, codes: codes as string[], tier: it.tier as Tier, vendorPoints, defaultCandidate, candidates,
+      ...(it.decidable === false ? { decidable: false } : {}),
+    });
   }
   return {
     ok: true,
@@ -226,14 +229,43 @@ export function parseReview(raw: unknown, expectedKey?: string): Result<ReviewDo
 
 const isIso = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v));
 
-/** Check one decision against the item it names. Returns an error message, or null when valid. */
-export function validateDecisionForItem(d: unknown, item: ReviewItem): string | null {
+export const isDecidable = (item: ReviewItem): boolean => item.decidable !== false;
+
+/**
+ * Can the pipeline use this stored decision? No for: an item nobody can decide, a reject, a redraw on a flag item,
+ * and an accept on a green item that does not name the item's current default candidate.
+ * An unusable stored decision stays in the file; its item just counts as open again.
+ */
+export function isDecisionUsable(d: Decision, item: ReviewItem): boolean {
+  if (!isDecidable(item) || d.action === "reject") return false;
+  if (d.action === "redraw" && item.kind !== "green") return false;
+  if (d.action === "accept" && item.kind === "green") return d.candidateId !== null && d.candidateId === item.defaultCandidate;
+  return true;
+}
+
+/** The items that block approval: decidable, and without a decision the pipeline can use. */
+export function blockingItems(review: ReviewDoc, decisions: Iterable<Decision>): ReviewItem[] {
+  const byItem = new Map<string, Decision>();
+  for (const d of decisions) byItem.set(d.itemId, d);
+  return review.items.filter((i) => {
+    const d = byItem.get(i.id);
+    return isDecidable(i) && (!d || !isDecisionUsable(d, i));
+  });
+}
+
+/**
+ * Check one decision against the item it names. Returns an error message, or null when valid.
+ * `isNew` false = a decision already stored: the contract rules for NEW decisions (green accept names a
+ * candidate, redraw only on green, nothing on an undecidable item) are skipped, so old data is tolerated.
+ */
+export function validateDecisionForItem(d: unknown, item: ReviewItem, isNew = true): string | null {
   if (!isObj(d)) return "decision must be an object";
   if (d.hole !== item.hole) return `hole ${String(d.hole)} does not match item '${item.id}' (hole ${item.hole})`;
   if (!DECISION_ACTIONS.includes(d.action as DecisionAction)) return `action must be one of ${DECISION_ACTIONS.join(", ")}`;
   if (!isIso(d.at)) return "at must be an ISO date-time";
   if (typeof d.note !== "string") return "note must be a string";
   if (d.note.length > MAX_NOTE) return `note too long (max ${MAX_NOTE})`;
+  if (isNew && !isDecidable(item)) return `item '${item.id}' cannot be decided here; the pipeline problem must be fixed and the course rerun`;
   const cid = d.candidateId ?? null;
   const geo = d.geometry ?? null;
   if (d.imageYear !== undefined && (d.action !== "redraw" || typeof d.imageYear !== "number" || !Number.isInteger(d.imageYear))) {
@@ -246,11 +278,19 @@ export function validateDecisionForItem(d: unknown, item: ReviewItem): string | 
       if (geo !== null) return "geometry must be null for choose";
       return null;
     case "redraw":
+      if (isNew && item.kind !== "green") return "redraw is only for green items";
       if (cid !== null) return "candidateId must be null for redraw";
       if (!isValidPolygon(geo)) return "redraw needs a valid Polygon geometry";
       if (geo.coordinates.length !== 1) return "redraw Polygon must have no interior rings";
       if (geo.coordinates[0].length - 1 > MAX_RING_VERTICES) return `redraw ring has too many vertices (max ${MAX_RING_VERTICES})`;
       if (!isSimplePolygon(geo)) return "redraw Polygon crosses itself or has no area";
+      return null;
+    case "accept":
+      if (geo !== null) return "geometry must be null for accept";
+      if (!isNew) return cid === null || typeof cid === "string" ? null : "candidateId must be a string or null";
+      if (item.kind !== "green") return cid === null ? null : "candidateId must be null for accept on a flag item";
+      if (typeof cid !== "string") return "candidateId is required for accept on a green item (the item's default candidate)";
+      if (!item.candidates.some((c) => c.id === cid)) return `candidate '${cid}' is not a candidate of item '${item.id}'`;
       return null;
     default:
       if (cid !== null) return `candidateId must be null for ${String(d.action)}`;
@@ -259,14 +299,14 @@ export function validateDecisionForItem(d: unknown, item: ReviewItem): string | 
   }
 }
 
-/** `checkYear` false for a decision already stored: its imageYear is kept whatever the pack lists now. */
-export function validateDecision(d: unknown, review: ReviewDoc, checkYear = true): string | null {
+/** `isNew` false for a decision already stored: its imageYear and the new-write contract rules are not applied. */
+export function validateDecision(d: unknown, review: ReviewDoc, isNew = true): string | null {
   if (!isObj(d)) return "decision must be an object";
   const item = review.items.find((i) => i.id === d.itemId);
   if (!item) return `unknown item '${String(d.itemId).slice(0, 80)}'`;
-  const err = validateDecisionForItem(d, item);
+  const err = validateDecisionForItem(d, item, isNew);
   if (err) return err;
-  if (checkYear && d.imageYear !== undefined && !review.layers.aerialAlt.some((a) => a.year === d.imageYear)) {
+  if (isNew && d.imageYear !== undefined && !review.layers.aerialAlt.some((a) => a.year === d.imageYear)) {
     return `imageYear ${String(d.imageYear)} is not an older aerial year of this course`;
   }
   return null;
@@ -332,10 +372,7 @@ export function parseOverrides(raw: unknown, review: ReviewDoc, mode: "strict" |
     byItem.set(dec.itemId, dec);
   }
   const decisions = [...byItem.values()];
-  const open = review.items.filter((i) => {
-    const d = byItem.get(i.id);
-    return !d || d.action === "reject";
-  });
+  const open = blockingItems(review, byItem.values());
   let courseApproved = raw.courseApproved;
   let approved = approvedAt as string | null;
   if (courseApproved && open.length > 0) {

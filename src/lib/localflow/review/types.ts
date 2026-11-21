@@ -22,6 +22,8 @@ export interface ReviewItem {
   vendorPoints: Record<string, LngLatPos>;
   defaultCandidate: string | null;
   candidates: ReviewCandidate[];
+  /** `false` = a person cannot decide this item (a pipeline fault). Absent = decidable. */
+  decidable?: boolean;
 }
 
 export interface ImageLayer {
@@ -95,6 +97,8 @@ export interface QueueRow {
   totalItems: number;
   openItems: number;
   decidedItems: number;
+  /** Items nobody can decide here (`decidable: false`); they never block approval. */
+  heldItems: number;
   /** Highest tier among the OPEN items (null when none are open). */
   topTier: Tier | null;
   /** Set when the pack could not be read; the row is listed last with the message. */

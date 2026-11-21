@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { parseReview, parseOverrides, isValidPolygon, validateDecision } from "../parse";
 import { fixtureReview, K1, K2, miniReview, poly } from "./helpers";
-import type { Decision } from "../types";
+import type { Decision, ReviewDoc } from "../types";
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -117,7 +117,7 @@ describe("validateDecision", () => {
   it("accepts the four valid shapes", () => {
     expect(validateDecision(d({}), review)).toBeNull();
     expect(validateDecision(d({ action: "redraw", candidateId: null, geometry: poly() }), review)).toBeNull();
-    expect(validateDecision(d({ action: "accept", candidateId: null }), review)).toBeNull();
+    expect(validateDecision(d({ action: "accept", candidateId: "model" }), review)).toBeNull();
     expect(validateDecision(d({ action: "reject", candidateId: null }), review)).toBeNull();
   });
   it("rejects everything else", () => {
@@ -127,8 +127,8 @@ describe("validateDecision", () => {
     expect(validateDecision(d({ candidateId: "ghost" }), review)).toMatch(/candidate/);
     expect(validateDecision(d({ action: "redraw", candidateId: null, geometry: null }), review)).toMatch(/Polygon/);
     expect(validateDecision(d({ action: "redraw", candidateId: null, geometry: { type: "Polygon", coordinates: [] } }), review)).toMatch(/Polygon/);
-    expect(validateDecision(d({ action: "accept", candidateId: "osm" }), review)).toMatch(/candidateId/);
-    expect(validateDecision(d({ action: "accept", candidateId: null, geometry: poly() }), review)).toMatch(/geometry/);
+    expect(validateDecision(d({ itemId: "b", hole: 1, action: "accept", candidateId: "osm" }), review)).toMatch(/candidateId/);
+    expect(validateDecision(d({ action: "accept", candidateId: "model", geometry: poly() }), review)).toMatch(/geometry/);
     expect(validateDecision(d({ action: "fly" as never }), review)).toMatch(/action/);
     expect(validateDecision(d({ at: "yesterday" }), review)).toMatch(/at/);
     expect(validateDecision(d({ note: "x".repeat(2001) }), review)).toMatch(/note/);
@@ -187,9 +187,9 @@ describe("parseOverrides", () => {
     expect(parseOverrides(null, review, "strict").ok).toBe(false);
   });
   it("strict: approved is fine once every item has a non-reject decision", () => {
-    const all = [dec("a", 2), dec("b", 1), dec("c", 1)];
+    const all = [dec("a", 2, { candidateId: "model" }), dec("b", 1), dec("c", 1, { candidateId: "model" })];
     expect(parseOverrides(doc(all, { courseApproved: true, approvedAt: at }), review, "strict").ok).toBe(true);
-    const rej = [dec("a", 2, { action: "reject" }), dec("b", 1), dec("c", 1)];
+    const rej = [dec("a", 2, { action: "reject" }), dec("b", 1), dec("c", 1, { candidateId: "model" })];
     expect(parseOverrides(doc(rej, { courseApproved: true, approvedAt: at }), review, "strict").ok).toBe(false);
   });
   it("lenient: drops stale decisions and clears approval, with warnings", () => {
@@ -214,5 +214,58 @@ describe("parseOverrides", () => {
   it("lenient still fails on a file that is not an override doc", () => {
     expect(parseOverrides("x", review, "lenient").ok).toBe(false);
     expect(parseOverrides(doc([], { courseKey: K2 }), review, "lenient").ok).toBe(false);
+  });
+});
+
+describe("decidable flag (C3)", () => {
+  it("parses decidable:false; absent or any other value means decidable", () => {
+    const raw = clone(fixtureReview()) as Json;
+    raw.items[0].decidable = false;
+    raw.items[1].decidable = "no";
+    const r = parseReview(raw, K1);
+    expect(r.ok && r.value.items.map((i) => i.decidable)).toEqual([false, undefined, undefined]);
+  });
+});
+
+describe("new-write rules (C1, C2, C3) and tolerated stored data (C5)", () => {
+  const at = "2026-11-20T10:00:00.000Z";
+  const base = { geometry: null, note: "", at };
+  const rv = (): ReviewDoc => ({ ...miniReview(), items: miniReview().items.map((i) => (i.id === "c" ? { ...i, decidable: false } : i)) });
+  const oldAccept = { itemId: "a", hole: 2, action: "accept", candidateId: null, ...base };
+  const redrawFlag = { itemId: "b", hole: 1, action: "redraw", candidateId: null, ...base, geometry: poly() };
+  const onHeld = { itemId: "c", hole: 1, action: "accept", candidateId: "model", ...base };
+
+  it("C1: accept on a green item needs a candidateId that is one of its candidates", () => {
+    expect(validateDecision(oldAccept, rv())).toMatch(/candidateId/);
+    expect(validateDecision({ ...oldAccept, candidateId: "ghost" }, rv())).toMatch(/candidate/);
+    expect(validateDecision({ ...oldAccept, candidateId: "osm" }, rv())).toBeNull();
+  });
+  it("C2: redraw on a flag item is refused", () => {
+    expect(validateDecision(redrawFlag, rv())).toMatch(/green/);
+    expect(validateDecision({ ...redrawFlag, itemId: "a", hole: 2 }, rv())).toBeNull();
+  });
+  it("C3: any decision on an undecidable item is refused", () => {
+    expect(validateDecision(onHeld, rv())).toMatch(/cannot be decided/);
+    expect(validateDecision({ ...onHeld, action: "reject", candidateId: null }, rv())).toMatch(/cannot be decided/);
+  });
+  it("C5: the same three decisions pass when stored (isNew=false)", () => {
+    for (const d of [oldAccept, redrawFlag, onHeld]) expect(validateDecision(d, rv(), false), JSON.stringify(d)).toBeNull();
+  });
+
+  const file = (decisions: unknown[], extra: Record<string, unknown> = {}) => ({ schema: 1, rev: 1, orphaned: [], courseKey: K1, updatedAt: at, decisions, courseApproved: false, approvedAt: null, ...extra });
+  it("C5: lenient keeps all three stale kinds in decisions (no orphan, nothing dropped)", () => {
+    const r = parseOverrides(file([oldAccept, redrawFlag, onHeld]), rv(), "lenient");
+    expect(r.ok && r.value.decisions.map((d) => d.itemId)).toEqual(["a", "b", "c"]);
+    expect(r.ok && r.value.orphaned).toEqual([]);
+  });
+  it("C5: strict (every save) keeps stored stale decisions too", () => {
+    expect(parseOverrides(file([oldAccept, redrawFlag, onHeld]), rv(), "strict").ok).toBe(true);
+  });
+  it("approval is cleared (lenient) / refused (strict) while a stale decision leaves an item open; an undecidable item does not block", () => {
+    const good = [{ ...oldAccept, candidateId: "model" }, { itemId: "b", hole: 1, action: "accept", candidateId: null, ...base }];
+    const approved = { courseApproved: true, approvedAt: at };
+    expect(parseOverrides(file(good, approved), rv(), "strict").ok).toBe(true);
+    expect(parseOverrides(file([oldAccept, good[1]], approved), rv(), "strict").ok).toBe(false);
+    expect(parseOverrides(file([oldAccept, good[1]], approved), rv(), "lenient")).toMatchObject({ ok: true, value: { courseApproved: false } });
   });
 });

@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { emptyOverrides, applyDecision, makeDecision, isItemOpen, openItems, nextOpenIndex, withApproval, decisionFor } from "../reducer";
 import { sortItems } from "../queue";
 import { miniReview, K1, poly } from "./helpers";
-import type { OverrideDoc } from "../types";
+import type { Decision, OverrideDoc, ReviewDoc } from "../types";
+import { isDecisionUsable } from "../parse";
 
 const T0 = "2026-11-20T10:00:00.000Z";
 const T1 = "2026-11-20T10:05:00.000Z";
@@ -71,10 +72,10 @@ describe("open items", () => {
     expect(openItems(review, doc).map((i) => i.id).sort()).toEqual(["a", "b", "c"]);
     const m = makeDecision(item("b"), "reject", {}, T0); if (!m.ok) throw new Error();
     doc = applyDecision(doc, m.decision, T0);
-    expect(isItemOpen(doc, "b")).toBe(true);
+    expect(isItemOpen(doc, item("b"))).toBe(true);
     const m2 = makeDecision(item("b"), "accept", {}, T0); if (!m2.ok) throw new Error();
     doc = applyDecision(doc, m2.decision, T0);
-    expect(isItemOpen(doc, "b")).toBe(false);
+    expect(isItemOpen(doc, item("b"))).toBe(false);
     expect(openItems(review, doc)).toHaveLength(2);
   });
 });
@@ -104,5 +105,53 @@ describe("withApproval", () => {
     expect(ok.ok && ok.doc).toMatchObject({ courseApproved: true, approvedAt: T1 });
     const un = withApproval(review, (ok as { doc: OverrideDoc }).doc, false, T1);
     expect(un.ok && un.doc).toMatchObject({ courseApproved: false, approvedAt: null });
+  });
+});
+
+describe("accept on a green item carries the default candidate (C1)", () => {
+  it("fills candidateId from item.defaultCandidate; a flag accept carries none", () => {
+    expect(makeDecision(item("a"), "accept", {}, T0)).toMatchObject({ ok: true, decision: { action: "accept", candidateId: "model" } });
+    expect(makeDecision(item("b"), "accept", {}, T0)).toMatchObject({ ok: true, decision: { candidateId: null } });
+  });
+  it("refuses when a green item has no default candidate", () => {
+    const noDefault = { ...item("a"), defaultCandidate: null };
+    expect(makeDecision(noDefault, "accept", {}, T0).ok).toBe(false);
+  });
+});
+
+describe("redraw only on green (C2) and nothing on an undecidable item (C3)", () => {
+  it("a flag item refuses redraw", () => {
+    expect(makeDecision(item("b"), "redraw", { geometry: poly() }, T0).ok).toBe(false);
+  });
+  it("an undecidable item refuses every action", () => {
+    const held = { ...item("a"), decidable: false };
+    for (const action of ["accept", "reject", "choose", "redraw"] as const) {
+      expect(makeDecision(held, action, { candidateId: "model", geometry: poly() }, T0), action).toMatchObject({ ok: false });
+    }
+  });
+});
+
+describe("open items with the new rules (C3, C5)", () => {
+  const dec = (itemId: string, hole: number, extra: Partial<Decision> = {}): Decision => ({ itemId, hole, action: "accept", candidateId: null, geometry: null, note: "", at: T0, ...extra });
+  const withDecisions = (decisions: Decision[]): OverrideDoc => ({ ...emptyOverrides(K1), decisions });
+  const rv = (): ReviewDoc => ({ ...miniReview(), items: miniReview().items.map((i) => (i.id === "c" ? { ...i, decidable: false } : i)) });
+
+  it("an undecidable item is not open and does not block approval", () => {
+    const r = rv();
+    const doc = withDecisions([dec("a", 2, { candidateId: "model" }), dec("b", 1)]);
+    expect(openItems(r, emptyOverrides(K1)).map((i) => i.id).sort()).toEqual(["a", "b"]);
+    expect(withApproval(r, doc, true, T1).ok).toBe(true);
+  });
+  it("stale stored decisions leave the item open: old green accept, redraw on a flag", () => {
+    expect(isItemOpen(withDecisions([dec("a", 2)]), item("a"))).toBe(true);
+    expect(isItemOpen(withDecisions([dec("a", 2, { candidateId: "osm" })]), item("a"))).toBe(true); // not the default
+    expect(isItemOpen(withDecisions([dec("a", 2, { candidateId: "model" })]), item("a"))).toBe(false);
+    expect(isItemOpen(withDecisions([dec("b", 1, { action: "redraw", geometry: poly() })]), item("b"))).toBe(true);
+    expect(isDecisionUsable(dec("b", 1, { action: "redraw", geometry: poly() }), item("b"))).toBe(false);
+  });
+  it("a stored decision on an undecidable item makes it neither open nor decided-usable", () => {
+    const held = rv().items.find((i) => i.id === "c")!;
+    expect(isItemOpen(withDecisions([dec("c", 1, { candidateId: "model" })]), held)).toBe(false);
+    expect(isDecisionUsable(dec("c", 1, { candidateId: "model" }), held)).toBe(false);
   });
 });

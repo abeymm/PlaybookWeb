@@ -31,7 +31,7 @@ export function miniReview(): ReviewDoc {
       { id: "a", hole: 2, kind: "green", codes: [], tier: "MINOR", vendorPoints: {}, defaultCandidate: "model",
         candidates: [{ id: "model", source: "model", geometry: poly(), metrics: {} }, { id: "osm", source: "osm", geometry: poly(-100.001), metrics: {} }] },
       { id: "b", hole: 1, kind: "flag", codes: [], tier: "MAJOR", vendorPoints: {}, defaultCandidate: null, candidates: [] },
-      { id: "c", hole: 1, kind: "green", codes: [], tier: "MINOR", vendorPoints: {}, defaultCandidate: null,
+      { id: "c", hole: 1, kind: "green", codes: [], tier: "MINOR", vendorPoints: {}, defaultCandidate: "model",
         candidates: [{ id: "model", source: "model", geometry: poly(), metrics: {} }] },
     ],
   };

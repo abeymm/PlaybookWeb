@@ -1,6 +1,6 @@
 // reducer.ts — pure decision logic shared by the page and the server. Never mutates its input.
 
-import { validateDecisionForItem } from "./parse";
+import { blockingItems, isDecidable, isDecisionUsable, validateDecisionForItem } from "./parse";
 import type { Decision, DecisionAction, OverrideDoc, ReviewDoc, ReviewItem } from "./types";
 
 export function emptyOverrides(courseKey: string): OverrideDoc {
@@ -11,14 +11,18 @@ export function decisionFor(doc: OverrideDoc, itemId: string): Decision | undefi
   return doc.decisions.find((d) => d.itemId === itemId);
 }
 
-/** An item is open until it has a decision other than `reject`. */
-export function isItemOpen(doc: OverrideDoc, itemId: string): boolean {
-  const d = decisionFor(doc, itemId);
-  return !d || d.action === "reject";
+/**
+ * An item is open (blocks approval) until the pipeline can use its decision. An item nobody can decide
+ * (`decidable: false`) is never open. A stored decision the pipeline cannot use leaves the item open again.
+ */
+export function isItemOpen(doc: OverrideDoc, item: ReviewItem): boolean {
+  if (!isDecidable(item)) return false;
+  const d = decisionFor(doc, item.id);
+  return !d || !isDecisionUsable(d, item);
 }
 
 export function openItems(review: ReviewDoc, doc: OverrideDoc): ReviewItem[] {
-  return review.items.filter((i) => isItemOpen(doc, i.id));
+  return blockingItems(review, doc.decisions);
 }
 
 export interface DecisionOpts {
@@ -34,7 +38,7 @@ export function makeDecision(
 ): { ok: true; decision: Decision } | { ok: false; error: string } {
   const decision: Decision = {
     itemId: item.id, hole: item.hole, action,
-    candidateId: action === "choose" ? (opts.candidateId ?? null) : null,
+    candidateId: action === "choose" ? (opts.candidateId ?? null) : action === "accept" && item.kind === "green" ? item.defaultCandidate : null,
     geometry: action === "redraw" ? (opts.geometry ?? null) : null,
     ...(action === "redraw" && opts.imageYear !== undefined ? { imageYear: opts.imageYear } : {}),
     note: opts.note ?? "", at: now,
@@ -55,7 +59,7 @@ export function nextOpenIndex(sorted: ReviewItem[], doc: OverrideDoc, from: numb
   const n = sorted.length;
   for (let k = 1; k < n; k++) {
     const idx = (from + k) % n;
-    if (isItemOpen(doc, sorted[idx].id)) return idx;
+    if (isItemOpen(doc, sorted[idx])) return idx;
   }
   return null;
 }

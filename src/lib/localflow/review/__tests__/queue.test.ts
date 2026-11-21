@@ -41,7 +41,7 @@ describe("buildQueue", () => {
     const done = emptyOverrides(K2); done.decisions = [dec("i0", 1)]; done.courseApproved = true;
     const rows = buildQueue([
       { key: "bad", review: null, overrides: null, error: "boom" },
-      { key: K2, review: course(K2, "Approved", ["MAJOR"]), overrides: done, error: null },
+      { key: K2, review: course(K2, "Approved", ["MAJOR"], false), overrides: done, error: null },
       { key: "clean", review: course("clean", "Clean", ["MAJOR"], false), overrides: null, error: null },
       { key: K1, review: course(K1, "Open", ["MINOR"]), overrides: null, error: null },
     ]);
@@ -60,16 +60,39 @@ describe("buildQueue", () => {
 
 describe("queue view (must verify vs optional)", () => {
   const row = (key: string, over: Partial<import("../types").QueueRow>): import("../types").QueueRow => ({
-    key, name: key, state: "", verdict: "", needsReview: true, approved: false, totalItems: 1, openItems: 1, decidedItems: 0, topTier: "MAJOR", error: null, ...over,
+    key, name: key, state: "", verdict: "", needsReview: true, approved: false, totalItems: 1, openItems: 1, decidedItems: 0, heldItems: 0, topTier: "MAJOR", error: null, ...over,
   });
-  const rows = [row("must", {}), row("done", { approved: true }), row("opt", { needsReview: false, topTier: "MINOR" }), row("bad", { error: "x" })];
-  it("counts must-verify and optional (approved and unreadable ones are in neither)", async () => {
+  const rows = [row("must", {}), row("held", { approved: true }), row("done", { approved: true, needsReview: false }), row("opt", { needsReview: false, topTier: "MINOR" }), row("bad", { error: "x" })];
+  it("counts must-verify (an approved-but-held course stays in) and optional (released and unreadable ones are in neither)", async () => {
     const { queueCounts } = await import("../queue");
-    expect(queueCounts(rows)).toEqual({ mustVerify: 1, optional: 1 });
+    expect(queueCounts(rows)).toEqual({ mustVerify: 2, optional: 1 });
   });
   it("default view hides optional rows; the toggle shows everything", async () => {
     const { visibleRows } = await import("../queue");
-    expect(visibleRows(rows, false).map((r) => r.key)).toEqual(["must", "done", "bad"]);
-    expect(visibleRows(rows, true).map((r) => r.key)).toEqual(["must", "done", "opt", "bad"]);
+    expect(visibleRows(rows, false).map((r) => r.key)).toEqual(["must", "held", "bad"]);
+    expect(visibleRows(rows, true).map((r) => r.key)).toEqual(["must", "held", "done", "opt", "bad"]);
+  });
+});
+
+describe("approved but still held (C4)", () => {
+  it("an approved course whose pack still says needsReview is listed before finished courses, flagged held, and counted as must-verify", async () => {
+    const { queueCounts, visibleRows } = await import("../queue");
+    const approvedHeld = emptyOverrides(K2); approvedHeld.decisions = [dec("i0", 1)]; approvedHeld.courseApproved = true;
+    const approvedClean = emptyOverrides("fin"); approvedClean.decisions = [dec("i0", 1)]; approvedClean.courseApproved = true;
+    const rows = buildQueue([
+      { key: "fin", review: course("fin", "Finished", ["MAJOR"], false), overrides: approvedClean, error: null },
+      { key: "clean", review: course("clean", "Clean", ["MAJOR"], false), overrides: null, error: null },
+      { key: K2, review: course(K2, "Held", ["MAJOR"]), overrides: approvedHeld, error: null },
+      { key: K1, review: course(K1, "Open", ["MINOR"]), overrides: null, error: null },
+    ]);
+    expect(rows.map((r) => r.key)).toEqual([K1, K2, "clean", "fin"]);
+    expect(queueCounts(rows)).toEqual({ mustVerify: 2, optional: 1 });
+    expect(visibleRows(rows, false).map((r) => r.key)).toEqual([K1, K2, "fin"].filter((k) => k !== "fin"));
+  });
+  it("an undecidable item is counted as held, not open", () => {
+    const review = course(K1, "A", ["MAJOR", "MAJOR"]);
+    review.items[1].decidable = false;
+    const [row] = buildQueue([{ key: K1, review, overrides: null, error: null }]);
+    expect(row).toMatchObject({ openItems: 1, heldItems: 1, decidedItems: 0, totalItems: 2 });
   });
 });

@@ -7,6 +7,9 @@ import { copyFixture, FIXTURE_ROOT, K1, K2, poly } from "./helpers";
 const at = "2026-11-20T10:00:00.000Z";
 const accept = (itemId: string, hole: number): Record<string, unknown> => ({ itemId, hole, action: "accept", candidateId: null, geometry: null, note: "", at });
 
+/** An accept on a green item carries the item's default candidate (C1). Both fixture greens default to "model". */
+const acceptG = (itemId: string, hole: number): Record<string, unknown> => ({ ...accept(itemId, hole), candidateId: "model" });
+
 describe("listQueue (fixture root, read-only)", () => {
   it("lists both courses, MAJOR course first", () => {
     const rows = listQueue(FIXTURE_ROOT);
@@ -54,8 +57,8 @@ describe("saveOverrides (temp copy, patch API)", () => {
   it("copies the current file to history/ before every write, never overwriting", () => {
     const root = copyFixture();
     saveOverrides(root, K1, patch(0, accept("h03-flag-TEE_OFF_HOLE", 3)), at);
-    saveOverrides(root, K1, patch(1, accept("h12-green", 12)), at); // same timestamp on purpose
-    saveOverrides(root, K1, patch(2, accept("h07-green", 7)), at);
+    saveOverrides(root, K1, patch(1, acceptG("h12-green", 12)), at); // same timestamp on purpose
+    saveOverrides(root, K1, patch(2, acceptG("h07-green", 7)), at);
     const hist = fs.readdirSync(path.join(root, "overrides", "history")).filter((n) => n.startsWith(K1));
     expect(hist).toHaveLength(2);
     const revs = hist.map((n) => JSON.parse(fs.readFileSync(path.join(root, "overrides", "history", n), "utf8")).rev).sort();
@@ -64,14 +67,14 @@ describe("saveOverrides (temp copy, patch API)", () => {
   it("a stale rev gives 409 and writes nothing", () => {
     const root = copyFixture();
     saveOverrides(root, K1, patch(0, accept("h03-flag-TEE_OFF_HOLE", 3)), at);
-    const stale = saveOverrides(root, K1, patch(0, accept("h12-green", 12)), at);
+    const stale = saveOverrides(root, K1, patch(0, acceptG("h12-green", 12)), at);
     expect(stale).toMatchObject({ ok: false, status: 409 });
     expect(read(root).rev).toBe(1);
     expect(read(root).decisions).toHaveLength(1);
   });
   it("replaces the decision for the same item", () => {
     const root = copyFixture();
-    saveOverrides(root, K1, patch(0, accept("h12-green", 12)), at);
+    saveOverrides(root, K1, patch(0, acceptG("h12-green", 12)), at);
     saveOverrides(root, K1, patch(1, { ...accept("h12-green", 12), action: "reject" }), at);
     expect(read(root).decisions).toEqual([expect.objectContaining({ itemId: "h12-green", action: "reject" })]);
   });
@@ -153,7 +156,7 @@ describe("decisions are never lost (regenerated pack)", () => {
     expect(loaded.ok && loaded.payload.overrides?.orphaned).toHaveLength(1);
     expect(loaded.ok && loaded.payload.overrides?.decisions).toEqual([]);
     expect(saveOverrides(root, K1, { rev: 1, decision: accept("h03-flag-TEE_OFF_HOLE", 3) }, at).ok).toBe(true);
-    expect(saveOverrides(root, K1, { rev: 2, decision: accept("h07-green", 7) }, at).ok).toBe(true);
+    expect(saveOverrides(root, K1, { rev: 2, decision: acceptG("h07-green", 7) }, at).ok).toBe(true);
     const saved = JSON.parse(fs.readFileSync(file(root), "utf8"));
     expect(saved.orphaned).toHaveLength(1);
     expect(saved.orphaned[0]).toMatchObject({ itemId: "h07-green", action: "choose", candidateId: "osm", note: "looks right", reason: expect.stringContaining("candidate") });
@@ -270,5 +273,58 @@ describe("readLayerFile", () => {
     const d = JSON.parse(fs.readFileSync(rv, "utf8")); d.layers.hillshade.file = "link.png";
     fs.writeFileSync(rv, JSON.stringify(d));
     expect(readLayerFile(root, K1, "hillshade")).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
+describe("contract rules at the server (C1, C2, C3, C5)", () => {
+  const file = (root: string) => path.join(root, "overrides", `${K1}.json`);
+  const read = (root: string) => JSON.parse(fs.readFileSync(file(root), "utf8"));
+  const patch = (rev: number, d: unknown) => ({ rev, decision: d });
+  const setPack = (root: string, edit: (p: { items: Array<Record<string, unknown>> }) => void) => {
+    const rv = path.join(root, "runs", K1, "review", "review.json");
+    const pack = JSON.parse(fs.readFileSync(rv, "utf8"));
+    edit(pack);
+    fs.writeFileSync(rv, JSON.stringify(pack));
+  };
+  it("C1: accept on a green item without a valid candidateId is 400; with one of its candidates it saves", () => {
+    const root = copyFixture();
+    expect(saveOverrides(root, K1, patch(0, accept("h12-green", 12)), at)).toMatchObject({ ok: false, status: 400 });
+    expect(saveOverrides(root, K1, patch(0, { ...accept("h12-green", 12), candidateId: "ghost" }), at)).toMatchObject({ ok: false, status: 400 });
+    expect(saveOverrides(root, K1, patch(0, acceptG("h12-green", 12)), at).ok).toBe(true);
+    expect(read(root).decisions[0].candidateId).toBe("model");
+  });
+  it("C2: redraw on a flag item is 400", () => {
+    const root = copyFixture();
+    const bad = { ...accept("h03-flag-TEE_OFF_HOLE", 3), action: "redraw", geometry: poly(-121.95, 36.567) };
+    expect(saveOverrides(root, K1, patch(0, bad), at)).toMatchObject({ ok: false, status: 400 });
+  });
+  it("C3: a decision on an undecidable item is 400", () => {
+    const root = copyFixture();
+    setPack(root, (p) => { p.items.find((i) => i.id === "h03-flag-TEE_OFF_HOLE")!.decidable = false; });
+    expect(saveOverrides(root, K1, patch(0, accept("h03-flag-TEE_OFF_HOLE", 3)), at)).toMatchObject({ ok: false, status: 400 });
+    expect(fs.existsSync(path.join(root, "overrides"))).toBe(false);
+  });
+  it("C3: approval does not wait for an undecidable item", () => {
+    const root = copyFixture();
+    setPack(root, (p) => { p.items.find((i) => i.id === "h03-flag-TEE_OFF_HOLE")!.decidable = false; });
+    saveOverrides(root, K1, patch(0, acceptG("h07-green", 7)), at);
+    saveOverrides(root, K1, patch(1, acceptG("h12-green", 12)), at);
+    expect(saveOverrides(root, K1, { rev: 2, courseApproved: true }, at).ok).toBe(true);
+  });
+  it("C5: stored stale decisions survive load and a later save untouched, and show as open", () => {
+    const root = copyFixture();
+    fs.mkdirSync(path.join(root, "overrides"), { recursive: true });
+    const stale = [
+      { ...accept("h12-green", 12) }, // old green accept, no candidate
+      { ...accept("h03-flag-TEE_OFF_HOLE", 3), action: "redraw", geometry: poly(-121.95, 36.567) }, // redraw on a flag
+    ];
+    fs.writeFileSync(file(root), JSON.stringify({ schema: 1, courseKey: K1, rev: 1, updatedAt: at, decisions: stale, orphaned: [], courseApproved: false, approvedAt: null }));
+    const loaded = loadCourse(root, K1);
+    expect(loaded.ok && loaded.payload.overrides?.decisions).toHaveLength(2);
+    expect(loaded.ok && loaded.payload.overrides?.orphaned).toEqual([]);
+    expect(listQueue(root).find((r) => r.key === K1)).toMatchObject({ openItems: 3 });
+    expect(saveOverrides(root, K1, patch(1, acceptG("h07-green", 7)), at).ok).toBe(true);
+    expect(read(root).decisions).toHaveLength(3);
+    expect(read(root).decisions.slice(0, 2)).toEqual(stale.map((d) => ({ ...d, candidateId: null, geometry: d.geometry ?? null })));
   });
 });
