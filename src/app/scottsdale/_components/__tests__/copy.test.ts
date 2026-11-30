@@ -57,9 +57,27 @@ describe("event facts on the page", () => {
     expect(text).toMatch(/plus tax/i);
   });
   it("gives the pickup day and how to pay", () => {
-    expect(EVENT_FACTS.pickupDay).toBe("Saturday, Dec 5");
-    expect(text).toContain("Saturday, Dec 5");
+    expect(EVENT_FACTS.pickupDay).toBe("Saturday afternoon, Dec 5");
+    expect(text).toContain("Saturday afternoon, Dec 5");
     expect(text).toMatch(/card or cash/i);
+  });
+  it("gives the pre-order close time, with no pickup hour", () => {
+    expect(EVENT_FACTS.preorderCloses).toBe("Friday, Dec 4, 6:00 pm PST");
+    expect(text).toContain("Friday, Dec 4, 6:00 pm PST");
+    expect(EVENT_FACTS.pickupDay).not.toMatch(/\d:\d\d/);
+  });
+  it("lists the price rows in order, with the close row second", () => {
+    expect(copy.PRICING.rows.map((r) => `${r.label} ${r.text}`)).toEqual([
+      "Pre-order: $40 plus tax.",
+      "Pre-orders close: Friday, Dec 4, 6:00 pm PST.",
+      "At the table: $50 plus tax.",
+      "Pick up: registration, Saturday afternoon, Dec 5.",
+      "Pay: at pickup, by card or cash. Not online.",
+      "Money back: on the spot, if you do not like the book.",
+    ]);
+  });
+  it("tells a buyer where and when the book will be", () => {
+    expect(copy.PREORDER.sent).toBe("You are on the list. Your book will be at registration on Saturday afternoon, Dec 5.");
   });
   it("makes the money-back promise", () => {
     expect(text).toMatch(/money back/i);
@@ -262,8 +280,8 @@ describe("struck-through store price", () => {
   it("tells a screen reader this is not the price to pay", () => {
     expect(line.srNote).toMatch(/not (the|your) price/i);
   });
-  it("keeps the five price lines in draft B order", () => {
-    expect(copy.PRICING.rows.map((r) => r.label)).toEqual(["Pre-order:", "At the table:", "Pick up:", "Pay:", "Money back:"]);
+  it("keeps the six price lines in order", () => {
+    expect(copy.PRICING.rows.map((r) => r.label)).toEqual(["Pre-order:", "Pre-orders close:", "At the table:", "Pick up:", "Pay:", "Money back:"]);
   });
   it("renders the strike with an s element", () => {
     const src = readFileSync(path.join(process.cwd(), "src/app/scottsdale/_components/Sections.tsx"), "utf8");

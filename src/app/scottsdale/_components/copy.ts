@@ -8,7 +8,7 @@
  */
 import { EVENT_FACTS } from "@/lib/book/scottsdale";
 
-const { preorderPrice, tablePrice, storePrice, pickupDay } = EVENT_FACTS;
+const { preorderPrice, tablePrice, storePrice, pickupDay, preorderCloses } = EVENT_FACTS;
 
 export const PAGE = {
   title: "TPC Scottsdale course book",
@@ -73,6 +73,7 @@ export const SAMPLE = {
 export const PRICING = {
   rows: [
     { label: "Pre-order:", text: `${preorderPrice} plus tax.` },
+    { label: "Pre-orders close:", text: `${preorderCloses}.` },
     { label: "At the table:", text: `${tablePrice} plus tax.` },
     { label: "Pick up:", text: `registration, ${pickupDay}.` },
     { label: "Pay:", text: "at pickup, by card or cash. Not online." },

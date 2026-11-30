@@ -1,14 +1,15 @@
 /**
  * Facts for the TPC Scottsdale event page (/scottsdale). Prices and the pickup day come from the
  * owner's decisions of 2026-11-11 and 2026-11-12 (Marketing/PlaybookSales/USAmTour-Scottsdale-Actions-2026-11.md
- * and the Dan/Joe email draft). Anything the owner has not confirmed is a visible placeholder in the copy.
+ * and the Dan/Joe email draft; close time and afternoon pickup: owner 2026-11-29). Anything the owner has not confirmed is a visible placeholder in the copy.
  */
 
 export const EVENT_FACTS = {
   preorderPrice: "$40",
   tablePrice: "$50",
   storePrice: "$79",
-  pickupDay: "Saturday, Dec 5",
+  pickupDay: "Saturday afternoon, Dec 5",
+  preorderCloses: "Friday, Dec 4, 6:00 pm PST",
 } as const;
 
 export type AppPlaybook = { course: "Champions" | "Stadium"; href: string; qr: string };
