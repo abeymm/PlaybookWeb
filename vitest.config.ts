@@ -3,7 +3,7 @@ import path from "node:path";
 
 export default defineConfig({
   test: {
-    // Root-level suites plus co-located coursedata lib tests.
+    // Root-level suites plus co-located lib/handler tests under src/ (incl. coursedata).
     include: ["__tests__/**/*.test.ts", "src/**/*.test.ts"],
     environment: "node",
     coverage: {
@@ -11,9 +11,10 @@ export default defineConfig({
       include: [
         "src/lib/legal.ts",
         "Scripts/build-legal-assets.ts",
+        "src/lib/book/**/*.ts",
         "src/lib/coursedata/**/*.ts",
       ],
-      exclude: ["src/lib/coursedata/**/*.test.ts", "src/lib/coursedata/api.ts"],
+      exclude: ["src/**/*.test.ts", "src/lib/coursedata/api.ts"],
       reporter: ["text", "html"],
     },
   },

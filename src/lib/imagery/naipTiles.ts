@@ -11,6 +11,11 @@
 // PC_NAIP_MOSAIC_BODY on demand and caches the live id (lib/imagery/naipMosaic.ts). The Python side
 // (Training/hitl_review/cloud_sources.py get_pc_naip_mosaic_id) and the iOS NAIPMosaicRegistry do the same.
 // The tiler has no "is USGS newer" check.
+//
+// DATUM (D24): the PC mosaic is georeferenced in null-datum NAD83(2011), 0.8-1.3 m off true WGS84 across CONUS,
+// while our polygons are true WGS84. Maps therefore do NOT use NAIP_TILES directly: they use NAIP_PROTOCOL_TILES,
+// a MapLibre custom protocol (naipProtocol.ts) that fetches the same tiles through the NAIP_TILES proxy and shifts them per the shared table
+// naipDatumShift.json (see naipDatumShift.ts). NAIP_TILES stays the one definition of the raw (unshifted) tile URL.
 
 export const PC_MOSAIC_REGISTER = "https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register";
 
@@ -36,6 +41,10 @@ export function naipTileUrl(searchId: string): string {
 
 /** What every browser map uses: the same-origin proxy that holds the live mosaic id. */
 export const NAIP_TILES = "/api/naip/tile/{z}/{x}/{y}";
+
+/** MapLibre custom-protocol tile template for the datum-corrected NAIP layer; the scheme is registered by
+ *  registerNaipProtocol() (naipProtocol.ts) and every NAIP raster source in Web must use this, not NAIP_TILES. */
+export const NAIP_PROTOCOL_TILES = "naip://{z}/{x}/{y}";
 
 /** The tiler answers 204 (no content) below z11 (measured 2026-10-04 at Harding and Scottsdale: z10 -> 204,
  *  z11 -> 200); a raster source must not request below this or maplibre reports tile errors. */

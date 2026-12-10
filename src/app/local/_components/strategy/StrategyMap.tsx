@@ -12,7 +12,8 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { CLASS_STYLES, CENTERLINE_PRIMARY } from "@/lib/coursedata/colors";
 import { ACTIVE_CLASSES } from "@/lib/coursedata/featureTags";
 import { bboxOfLngLats, type Bbox } from "@/lib/coursedata/geo";
-import { NAIP_ATTRIBUTION, NAIP_MAXZOOM, NAIP_MINZOOM, NAIP_TILES } from "@/lib/imagery/naipTiles";
+import { NAIP_ATTRIBUTION, NAIP_MAXZOOM, NAIP_MINZOOM, NAIP_PROTOCOL_TILES } from "@/lib/imagery/naipTiles";
+import { registerNaipProtocol } from "@/lib/imagery/naipProtocol";
 import { chainLine, greenPoint, hasTarget, isMovable, mapFitKey, needsFit, type ArchiveNote, type LatLng } from "@/lib/localflow/strategy";
 
 const OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -112,13 +113,14 @@ export default function StrategyMap(props: StrategyMapProps) {
     (async () => {
       const maplibregl = (await import("maplibre-gl")).default;
       modRef.current = maplibregl;
+      registerNaipProtocol(maplibregl); // naip:// = datum-corrected PC NAIP (D24)
       if (cancelled || !containerRef.current) return;
       const map = new maplibregl.Map({
         container: containerRef.current,
         style: {
           version: 8,
           sources: {
-            naip: { type: "raster", tiles: [NAIP_TILES], tileSize: 256, minzoom: NAIP_MINZOOM, maxzoom: NAIP_MAXZOOM, attribution: NAIP_ATTRIBUTION },
+            naip: { type: "raster", tiles: [NAIP_PROTOCOL_TILES], tileSize: 256, minzoom: NAIP_MINZOOM, maxzoom: NAIP_MAXZOOM, attribution: NAIP_ATTRIBUTION },
             osm: { type: "raster", tiles: [OSM_TILES], tileSize: 256, attribution: "© OpenStreetMap contributors" },
           },
           layers: [
