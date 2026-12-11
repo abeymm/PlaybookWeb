@@ -1,0 +1,81 @@
+"use client";
+
+// PipelineBoard — /local/pipeline: a read-only run board. Runs list every 5 s; the board every 2 s while
+// a run is live (else 10 s). Both keep the last good data when a poll fails.
+
+import { useRouter, useSearchParams } from "next/navigation";
+import { EmptyState } from "@/app/admin/_components/states";
+import { pickDefaultRun, pollMs } from "@/lib/localflow/pipeline/format";
+import type { BoardResponse, RunsResponse } from "@/lib/localflow/pipeline/types";
+import CompletedLane from "./CompletedLane";
+import CounterStrip from "./CounterStrip";
+import CurrentLane from "./CurrentLane";
+import PendingLane from "./PendingLane";
+import RunPicker from "./RunPicker";
+import { type PollError, usePolling } from "./usePolling";
+
+const RUNS_POLL_MS = 5000;
+const SETTING_HINT = "The setting LOCAL_PIPELINE_RUNS_ROOT must hold the absolute path of the data folder with the batch run folders.";
+
+function ErrorBlock({ error }: { error: PollError }) {
+  return (
+    <div className="rounded border border-red-400 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+      <div>{error.message}</div>
+      {error.status === 503 && <div className="mt-1">{SETTING_HINT}</div>}
+    </div>
+  );
+}
+
+function Lanes({ board }: { board: BoardResponse }) {
+  return (
+    <div className="grid grid-cols-3 items-start gap-4">
+      <PendingLane items={board.pending} />
+      <CurrentLane cards={board.current} runId={board.run.id} />
+      <CompletedLane items={board.completed} runId={board.run.id} linkable={board.run.reviewLinkable} />
+    </div>
+  );
+}
+
+export default function PipelineBoard() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const runsPoll = usePolling<RunsResponse>("/local/api/pipeline/runs", RUNS_POLL_MS);
+  const runs = runsPoll.data?.runs ?? null;
+  const selected = runs ? pickDefaultRun(runs, params.get("run")) : null;
+  const boardUrl = selected ? `/local/api/pipeline/board?run=${encodeURIComponent(selected)}` : null;
+  const boardPoll = usePolling<BoardResponse>(boardUrl, pollMs);
+  const board = boardPoll.data;
+  const staleError = runsPoll.error ?? boardPoll.error;
+
+  const select = (id: string) => router.replace(`/local/pipeline?run=${encodeURIComponent(id)}`);
+
+  return (
+    <div className="flex flex-col gap-4 p-6">
+      <h1 className="text-lg font-semibold">Pipeline</h1>
+      {!runs && !runsPoll.error && <div className="text-sm text-muted-foreground">Loading…</div>}
+      {!runs && runsPoll.error && <ErrorBlock error={runsPoll.error} />}
+      {runs && runs.length === 0 && (
+        <EmptyState
+          title="No runs found"
+          hint="The setting LOCAL_PIPELINE_RUNS_ROOT must hold the absolute path of the data folder with the batch run folders. A run appears as soon as its state/run.json exists."
+        />
+      )}
+      {runs && runs.length > 0 && (
+        <>
+          <RunPicker runs={runs} selected={selected} run={board?.run ?? null} onSelect={select} />
+          {staleError && runs && (
+            <p className="text-xs text-muted-foreground">last update failed: {staleError.message}</p>
+          )}
+          {!board && !boardPoll.error && <div className="text-sm text-muted-foreground">Loading…</div>}
+          {!board && boardPoll.error && <ErrorBlock error={boardPoll.error} />}
+          {board && (
+            <>
+              <CounterStrip board={board} />
+              <Lanes board={board} />
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

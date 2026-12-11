@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import type { BoardResponse, CompletedItem, RunListItem } from "../types";
+import {
+  completedBucket,
+  completedCounts,
+  filterCompleted,
+  formatDuration,
+  capRows,
+  holeCells,
+  localTime,
+  pickDefaultRun,
+  pollMs,
+  shortKey,
+  stageClass,
+} from "../format";
+
+const run = (over: Partial<RunListItem>): RunListItem => ({
+  id: "a",
+  hasRunFile: true,
+  hasLedger: true,
+  startedAt: null,
+  changedAt: null,
+  live: false,
+  ...over,
+});
+
+const done = (status: string): CompletedItem => ({
+  key: "k",
+  name: null,
+  state: null,
+  status,
+  failureClass: null,
+  attempt: 1,
+  endedAt: null,
+  seconds: null,
+  thisStart: true,
+  mayRetry: false,
+  retryOnResume: false,
+});
+
+describe("formatDuration", () => {
+  it("formats seconds, minutes, hours", () => {
+    expect(formatDuration(45)).toBe("45s");
+    expect(formatDuration(725)).toBe("12m 05s");
+    expect(formatDuration(3780)).toBe("1h 03m");
+  });
+  it("handles null, negative, fractions", () => {
+    expect(formatDuration(null)).toBe("–");
+    expect(formatDuration(-3)).toBe("0s");
+    expect(formatDuration(59.6)).toBe("1m 00s");
+    expect(formatDuration(0)).toBe("0s");
+  });
+});
+
+describe("shortKey", () => {
+  it("takes the first 8 characters", () => {
+    expect(shortKey("0123456789abcdef")).toBe("01234567");
+    expect(shortKey("abc")).toBe("abc");
+  });
+});
+
+describe("localTime", () => {
+  it("returns a dash for null or garbage", () => {
+    expect(localTime(null)).toBe("–");
+    expect(localTime("not a date")).toBe("not a date");
+  });
+  it("formats a valid ISO string to non-empty text", () => {
+    const t = localTime("2026-12-01T10:30:00Z");
+    expect(t.length).toBeGreaterThan(4);
+    expect(t).not.toBe("–");
+  });
+});
+
+describe("pickDefaultRun", () => {
+  const runs = [
+    run({ id: "old", changedAt: "2026-01-01T00:00:00Z" }),
+    run({ id: "new", changedAt: "2026-03-01T00:00:00Z" }),
+    run({ id: "live", changedAt: "2026-02-01T00:00:00Z", live: true }),
+  ];
+  it("prefers the wanted id when listed", () => {
+    expect(pickDefaultRun(runs, "old")).toBe("old");
+  });
+  it("falls back to the first live run", () => {
+    expect(pickDefaultRun(runs, "missing")).toBe("live");
+    expect(pickDefaultRun(runs, null)).toBe("live");
+  });
+  it("falls back to newest changedAt, nulls last", () => {
+    const none = [run({ id: "x" }), run({ id: "y", changedAt: "2026-03-01T00:00:00Z" }), run({ id: "z", changedAt: "2026-01-01T00:00:00Z" })];
+    expect(pickDefaultRun(none, null)).toBe("y");
+  });
+  it("returns the first when all changedAt are null, and null when empty", () => {
+    expect(pickDefaultRun([run({ id: "p" }), run({ id: "q" })], null)).toBe("p");
+    expect(pickDefaultRun([], "a")).toBeNull();
+  });
+});
+
+describe("pollMs", () => {
+  const board = (live: boolean, current: number): Pick<BoardResponse, "run" | "current"> =>
+    ({ run: { live }, current: new Array(current).fill(0) }) as unknown as Pick<BoardResponse, "run" | "current">;
+  it("is fast when live or a current card exists", () => {
+    expect(pollMs(board(true, 0))).toBe(2000);
+    expect(pollMs(board(false, 1))).toBe(2000);
+  });
+  it("is slow otherwise, including no board", () => {
+    expect(pollMs(board(false, 0))).toBe(10000);
+    expect(pollMs(null)).toBe(10000);
+  });
+});
+
+describe("completed filter", () => {
+  const items = [done("ok"), done("ok"), done("failed"), done("skipped"), done("weird")];
+  it("buckets statuses", () => {
+    expect(completedBucket("ok")).toBe("ok");
+    expect(completedBucket("failed")).toBe("failed");
+    expect(completedBucket("skipped")).toBe("skipped");
+    expect(completedBucket("weird")).toBe("other");
+  });
+  it("counts and filters", () => {
+    expect(completedCounts(items)).toEqual({ all: 5, ok: 2, failed: 1, skipped: 1, other: 1 });
+    expect(filterCompleted(items, "all")).toHaveLength(5);
+    expect(filterCompleted(items, "ok")).toHaveLength(2);
+    expect(filterCompleted(items, "other")[0].status).toBe("weird");
+  });
+});
+
+describe("holeCells", () => {
+  it("covers 1..18 by default", () => {
+    const cells = holeCells({ expected: null, done: [1, 2], kept: [3] });
+    expect(cells).toHaveLength(18);
+    expect(cells[0]).toEqual({ number: 1, state: "done" });
+    expect(cells[2]).toEqual({ number: 3, state: "kept" });
+    expect(cells[3]).toEqual({ number: 4, state: "empty" });
+  });
+  it("uses expected when larger or smaller", () => {
+    expect(holeCells({ expected: 9, done: [], kept: [] })).toHaveLength(9);
+    expect(holeCells({ expected: 27, done: [], kept: [] })).toHaveLength(27);
+  });
+  it("grows to the highest hole seen", () => {
+    expect(holeCells({ expected: 9, done: [12], kept: [] })).toHaveLength(12);
+  });
+  it("done wins when a hole is in both lists", () => {
+    expect(holeCells({ expected: 3, done: [2], kept: [2] })[1].state).toBe("done");
+  });
+});
+
+describe("holeCells cap", () => {
+  it("never makes more than 99 cells", () => {
+    expect(holeCells({ expected: 5000, done: [], kept: [] })).toHaveLength(99);
+    expect(holeCells({ expected: 9, done: [400], kept: [] })).toHaveLength(99);
+  });
+});
+
+describe("capRows", () => {
+  it("caps and counts the rest", () => {
+    const items = Array.from({ length: 205 }, (_, i) => i);
+    expect(capRows(items, 200)).toEqual({ shown: items.slice(0, 200), more: 5 });
+    expect(capRows([1, 2], 200)).toEqual({ shown: [1, 2], more: 0 });
+  });
+});
+
+describe("stageClass", () => {
+  it("maps each known state to a distinct class", () => {
+    const states = ["done", "running", "waiting", "skipped", "off"] as const;
+    const classes = states.map((s) => stageClass(s));
+    expect(new Set(classes).size).toBe(5);
+    expect(stageClass("running")).toContain("animate-pulse");
+  });
+  it("gives an unknown state a neutral class", () => {
+    expect(stageClass("mystery")).toBe(stageClass("waiting"));
+  });
+});

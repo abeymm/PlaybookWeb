@@ -1,0 +1,344 @@
+// server.ts — SERVER-ONLY fs/process access for the pipeline console (never import from a client component).
+// Everything here is READ ONLY. Only the MAIN pass is read (state/run.json, state/ledger.jsonl, state/running/);
+// reprocess passes (run-reprocess-*.json and their ledgers) are ignored in this version.
+// Vendor ids (ledger `golfapiId`, timing `golfapiLongId`, work list `golfapi_id`) are held in memory only to hide them
+// in log text; no function here returns one.
+// Folders inside a run folder (state/, logs/, runs/<key>/) are trusted; only the run folder itself is lstat-checked.
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isValidCourseKey } from "@/lib/localflow/config";
+import { getReviewRoot } from "@/lib/localflow/review/paths";
+import { holeProgress } from "./holes";
+import { buildBoard, type Facts } from "./lanes";
+import { parseLedger, type LedgerRow, type ParsedLedger } from "./ledger";
+import { holesDir, isValidRunId, ledgerPath, logPath, markerPath, runDir, runFilePath, runningDir, timingPath } from "./paths";
+import { redactIds } from "./redact";
+import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
+import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
+import type { BoardResponse, BoardRun, LogResponse, RunListItem } from "./types";
+import { parseWorklist, type WorklistEntry } from "./worklist";
+
+export type Failure = { ok: false; status: number; error: string };
+const fail = (status: number, error: string): Failure => ({ ok: false, status, error });
+
+/** Injection points for tests; the defaults are the real host, process table, clock and environment. */
+export interface ServerOpts {
+  hostname?: string;
+  isAlive?: (pid: number) => boolean;
+  now?: () => number;
+  env?: Record<string, string | undefined>;
+}
+interface Ctx {
+  hostname: string;
+  isAlive: (pid: number) => boolean;
+  now: () => number;
+  env: Record<string, string | undefined>;
+}
+
+/** True unless the process does not exist (EPERM means it exists but is not ours). */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+const ctxOf = (o: ServerOpts = {}): Ctx => ({
+  hostname: o.hostname ?? os.hostname(), isAlive: o.isAlive ?? pidAlive, now: o.now ?? Date.now, env: o.env ?? process.env,
+});
+
+const LIST_TTL_MS = 5_000;
+const LOG_TAIL_BYTES = 12_000;
+const listCache = new Map<string, { at: number; items: RunListItem[] }>();
+const ledgerCache = new Map<string, { size: number; mtimeMs: number; parsed: ParsedLedger }>();
+const worklistCache = new Map<string, { size: number; mtimeMs: number; sha: string; map: Map<string, WorklistEntry> }>();
+// A found name is kept forever; a miss is remembered with the key's newest ledger row, and retried only when that row changes.
+const nameCache = new Map<string, { name: string } | { missStamp: string }>();
+
+/** Forget every cache (tests). */
+export function resetPipelineCaches(): void {
+  listCache.clear();
+  ledgerCache.clear();
+  worklistCache.clear();
+  nameCache.clear();
+}
+
+// ---- small fs helpers -------------------------------------------------------------------------
+
+function lstatOrNull(p: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(p);
+  } catch {
+    return null;
+  }
+}
+const isRealFile = (p: string): boolean => lstatOrNull(p)?.isFile() === true;
+const isRealDir = (p: string): boolean => lstatOrNull(p)?.isDirectory() === true;
+
+/** Read and parse a JSON file that is a plain file (not a symlink); null when missing, linked or broken. */
+function readJsonFile(file: string): unknown {
+  if (!isRealFile(file)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function childFolders(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir).filter((n) => isValidRunId(n) && isRealDir(path.join(dir, n)));
+  } catch {
+    return [];
+  }
+}
+
+// ---- run list ---------------------------------------------------------------------------------
+
+function isRunFolder(dir: string): boolean {
+  return isRealFile(path.join(dir, "state", "run.json")) || isRealFile(path.join(dir, "state", "ledger.jsonl"));
+}
+
+function driverAlive(run: RunFile | null, c: Ctx): boolean {
+  return run !== null && run.host === c.hostname && run.pid !== null && Number.isInteger(run.pid) && run.pid > 0 && c.isAlive(run.pid);
+}
+
+function listItem(root: string, id: string, c: Ctx): RunListItem {
+  const runStat = lstatOrNull(runFilePath(root, id));
+  const ledgerStat = lstatOrNull(ledgerPath(root, id));
+  const run = runStat?.isFile() ? parseRunFile(readJsonFile(runFilePath(root, id))) : null;
+  const times = [runStat, ledgerStat].flatMap((s) => (s?.isFile() ? [s.mtimeMs] : []));
+  return {
+    id, hasRunFile: run !== null, hasLedger: ledgerStat?.isFile() === true, startedAt: run?.startedAt ?? null,
+    changedAt: times.length ? new Date(Math.max(...times)).toISOString() : null, live: driverAlive(run, c),
+  };
+}
+
+function scan(root: string, c: Ctx): RunListItem[] {
+  const ids: string[] = [];
+  for (const top of childFolders(root)) {
+    if (isRunFolder(path.join(root, top))) ids.push(top);
+    else for (const sub of childFolders(path.join(root, top))) if (isRunFolder(path.join(root, top, sub))) ids.push(`${top}/${sub}`);
+  }
+  const rank = (i: RunListItem): number => Date.parse(i.changedAt ?? "") || 0;
+  return ids.map((id) => listItem(root, id, c)).sort((a, b) => Number(b.live) - Number(a.live) || rank(b) - rank(a));
+}
+
+/** Run folders one or two levels under the root that hold state/run.json or state/ledger.jsonl (cached 5 s). */
+export function listRuns(root: string, opts?: ServerOpts): RunListItem[] {
+  const c = ctxOf(opts);
+  const hit = listCache.get(root);
+  if (hit && c.now() - hit.at < LIST_TTL_MS) return hit.items;
+  const items = scan(root, c);
+  listCache.set(root, { at: c.now(), items });
+  return items;
+}
+
+// ---- per-run readers --------------------------------------------------------------------------
+
+function readLedger(file: string): ParsedLedger {
+  const st = lstatOrNull(file);
+  if (!st || !st.isFile()) return { rows: [], vendorIds: new Map() };
+  const hit = ledgerCache.get(file);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.parsed;
+  let text = "";
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return { rows: [], vendorIds: new Map() };
+  }
+  const parsed = parseLedger(text);
+  ledgerCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, parsed });
+  return parsed;
+}
+
+function readMarkers(root: string, id: string): Marker[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(runningDir(root, id));
+  } catch {
+    return [];
+  }
+  return names.flatMap((n) => {
+    const key = n.endsWith(".json") ? n.slice(0, -5) : "";
+    if (!isValidCourseKey(key)) return [];
+    const m = parseMarker(readJsonFile(markerPath(root, id, key)));
+    return m && m.key === key ? [m] : [];
+  });
+}
+
+function readWorklist(file: string): { map: Map<string, WorklistEntry>; sha: string } | null {
+  const st = lstatOrNull(file);
+  if (!st || !st.isFile()) return null;
+  const hit = worklistCache.get(file);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit;
+  try {
+    const bytes = fs.readFileSync(file);
+    const entry = { size: st.size, mtimeMs: st.mtimeMs, sha: crypto.createHash("sha256").update(bytes).digest("hex"), map: parseWorklist(bytes.toString("utf8")) };
+    worklistCache.set(file, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+function readTiming(root: string, id: string, key: string): Timing | null {
+  const raw = readJsonFile(timingPath(root, id, key));
+  return raw === null ? null : parseTiming(raw);
+}
+
+/** Course name for a key that is not Current: no read without a ledger row; a miss is retried only when `stamp` changes. */
+function nameFor(root: string, id: string, key: string, stamp: string | null): string | null {
+  const ck = `${root}\0${id}\0${key}`;
+  const hit = nameCache.get(ck);
+  if (hit && "name" in hit) return hit.name;
+  if (stamp === null || (hit && hit.missStamp === stamp)) return null;
+  const name = readTiming(root, id, key)?.name ?? null;
+  nameCache.set(ck, name === null ? { missStamp: stamp } : { name });
+  return name;
+}
+
+function listHoles(root: string, id: string, key: string): { name: string; mtimeMs: number }[] {
+  const dir = holesDir(root, id, key);
+  if (!isRealDir(dir)) return [];
+  try {
+    return fs.readdirSync(dir).flatMap((name) => {
+      const st = lstatOrNull(path.join(dir, name));
+      return st?.isFile() ? [{ name, mtimeMs: st.mtimeMs }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+// ---- board ------------------------------------------------------------------------------------
+
+function rowStamps(rows: LedgerRow[]): Map<string, string> {
+  return new Map(rows.map((r) => [r.key, `${r.attempt}|${r.started}|${r.ended}|${r.status}`]));
+}
+
+function makeFacts(root: string, id: string, run: RunFile | null, markers: Marker[], wl: Map<string, WorklistEntry>, rows: LedgerRow[]): (key: string) => Facts {
+  const byKey = new Map(markers.map((m) => [m.key, m]));
+  const stamps = rowStamps(rows);
+  return (key) => {
+    const state = wl.get(key)?.state ?? null;
+    const m = byKey.get(key);
+    if (!m) return { name: nameFor(root, id, key, stamps.get(key) ?? null), state, stages: [], holes: { expected: null, done: [], kept: [] } };
+    const timing = readTiming(root, id, key);
+    if (timing?.name) nameCache.set(`${root}\0${id}\0${key}`, { name: timing.name });
+    const stages = run === null ? [] : stageCells({
+      stageOrder: run.stageOrder, optionalStages: run.optionalStages, stagesArg: run.stagesArg, defaultStages: run.defaultStages,
+      courseRunFlags: run.courseRunFlags, timing, attemptStartedAt: m.started,
+    });
+    return { name: timing?.name ?? null, state, stages, holes: holeProgress(listHoles(root, id, key), Date.parse(m.started), timing?.holes ?? null) };
+  };
+}
+
+function boardRun(root: string, id: string, run: RunFile | null, live: boolean, wlChanged: boolean, c: Ctx): BoardRun {
+  const review = getReviewRoot(c.env);
+  return {
+    id, hasRunFile: run !== null, startedAt: run?.startedAt ?? null, live, workers: run?.workers ?? null,
+    gitCommit: run?.gitCommit ? run.gitCommit.slice(0, 7) : null, pass: run?.pass ?? null, stagesArg: run?.stagesArg ?? null,
+    worklistChanged: wlChanged, reviewLinkable: review.ok && review.root === runDir(root, id),
+  };
+}
+
+/** The work list named by run.json, read only when it lies inside the runs root; otherwise it counts as unreadable. */
+function loadWorklist(root: string, run: RunFile | null): { map: Map<string, WorklistEntry>; changed: boolean } {
+  if (!run?.worklist) return { map: new Map(), changed: false };
+  const file = path.resolve(run.worklist.path);
+  const w = file.startsWith(root + path.sep) ? readWorklist(file) : null;
+  if (!w) return { map: new Map(), changed: true };
+  return { map: w.map, changed: run.worklist.sha256 !== null && w.sha !== run.worklist.sha256 };
+}
+
+const knownIds = (ledger: ParsedLedger, wl: Map<string, WorklistEntry>): string[] => [
+  ...ledger.vendorIds.values(), ...[...wl.values()].flatMap((e) => (e.vendorId ? [e.vendorId] : [])),
+];
+
+function readRun(root: string, id: string): RunFile | null {
+  return parseRunFile(readJsonFile(runFilePath(root, id)));
+}
+
+/** The board of one listed run (main pass only). 404 for an id `listRuns` did not return. */
+export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: true; board: BoardResponse } | Failure {
+  const c = ctxOf(opts);
+  if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
+  const run = readRun(root, id);
+  const ledger = readLedger(ledgerPath(root, id));
+  const markers = readMarkers(root, id);
+  const wl = loadWorklist(root, run);
+  const ids = knownIds(ledger, wl.map);
+  const hide = (t: string | null): string | null => (t === null ? null : redactIds(t, ids));
+  const live = driverAlive(run, c);
+  const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts: makeFacts(root, id, run, markers, wl.map, ledger.rows) });
+  return {
+    ok: true,
+    board: {
+      run: boardRun(root, id, run, live, wl.changed, c), counts: b.counts, eta: b.eta, pending: b.pending?.map((x) => ({ ...x, lastPriorFailureClass: hide(x.lastPriorFailureClass) })) ?? null, current: b.current,
+      completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), generatedAt: new Date(c.now()).toISOString(),
+    },
+  };
+}
+
+// ---- log tail ---------------------------------------------------------------------------------
+
+function attemptFor(key: string, markers: Marker[], ledger: ParsedLedger): number {
+  const m = markers.find((x) => x.key === key);
+  if (m && m.attempt >= 1) return m.attempt;
+  const newest = [...ledger.rows].reverse().find((r) => r.key === key && r.attempt >= 1);
+  return newest?.attempt ?? 0;
+}
+
+/**
+ * The last `maxBytes` of a file from ONE open/fstat/read, so "whole file or cut" is decided from the same size that
+ * the bytes came from. A cut tail drops its first partial line so a half-cut id can never show. null when unreadable.
+ */
+function readTail(file: string, maxBytes: number): string | null {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const size = fs.fstatSync(fd).size;
+    const start = Math.max(0, size - maxBytes);
+    const buf = Buffer.alloc(size - start);
+    const n = fs.readSync(fd, buf, 0, buf.length, start);
+    const text = buf.subarray(0, n).toString("utf8");
+    if (start === 0) return text;
+    const nl = text.indexOf("\n");
+    return nl < 0 ? "" : text.slice(nl + 1);
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+const NO_LOG = (key: string, attempt: number): LogResponse => ({ key, attempt, tail: null, note: "no log yet" });
+
+/** The last 12 KB of the attempt log with every known vendor id hidden; withheld when this course's id is unknown. */
+export function loadLogTail(root: string, id: string, key: string, opts?: ServerOpts): { ok: true; log: LogResponse } | Failure {
+  if (!isValidCourseKey(key)) return fail(400, "invalid course key");
+  if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
+  const ledger = readLedger(ledgerPath(root, id));
+  const attempt = attemptFor(key, readMarkers(root, id), ledger);
+  const file = attempt >= 1 ? logPath(root, id, key, attempt) : null;
+  if (file === null || !isRealFile(file)) return { ok: true, log: NO_LOG(key, attempt) };
+  const wl = loadWorklist(root, readRun(root, id)).map;
+  const own = ledger.vendorIds.get(key) ?? wl.get(key)?.vendorId ?? null;
+  if (own === null || own.length < 4) {
+    return { ok: true, log: { key, attempt, tail: null, note: "log withheld: the id to hide in it is not known for this course" } };
+  }
+  const longId = timingVendorId(readJsonFile(timingPath(root, id, key)));
+  const text = readTail(file, LOG_TAIL_BYTES);
+  if (text === null) return { ok: true, log: NO_LOG(key, attempt) };
+  return { ok: true, log: { key, attempt, tail: redactIds(text, [...knownIds(ledger, wl), ...(longId ? [longId] : [])]), note: null } };
+}

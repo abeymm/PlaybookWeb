@@ -1,0 +1,150 @@
+// types.ts — the JSON shapes of the pipeline console (read only). Shared by the server library, the route
+// handlers under /local/api/pipeline and the board page. This file is the contract between them.
+//
+// RULE: no vendor id ever appears in these shapes (no golfapiId, no long id). The server drops them.
+// Status and failure-class values are shown as the pipeline wrote them; an unknown value is never rejected.
+
+/** A run folder, as a path relative to LOCAL_PIPELINE_RUNS_ROOT with 1 or 2 segments, e.g. "premium-run-2026-12-01/run".
+ *  The browser only ever sends an id that the server listed; it never sends a folder path. */
+export type RunId = string;
+
+export interface RunListItem {
+  id: RunId;
+  /** state/run.json exists: the run was started by driver code that has the console change. */
+  hasRunFile: boolean;
+  hasLedger: boolean;
+  /** run.json `startedAt` (the latest start of this run folder), or null without a run file. */
+  startedAt: string | null;
+  /** Newest change time of state/run.json and state/ledger.jsonl, ISO 8601. */
+  changedAt: string | null;
+  /** The driver process named in run.json is alive on this machine. */
+  live: boolean;
+}
+
+export interface RunsResponse {
+  runs: RunListItem[];
+}
+
+export type StageState = "done" | "running" | "waiting" | "skipped" | "off";
+
+export interface StageCell {
+  name: string;
+  /** done: finished in this attempt. running: the first asked-for stage not yet finished. waiting: asked for, later.
+   *  skipped: the pipeline recorded a skip. off: an optional stage that was not asked for. */
+  state: StageState;
+  seconds: number | null;
+}
+
+export interface HoleProgress {
+  /** Hole count from the seed stage, or null before the seed stage ends. */
+  expected: number | null;
+  /** Hole numbers whose hole file was written during this attempt. */
+  done: number[];
+  /** Hole numbers whose hole file is older than this attempt (kept from an earlier attempt). */
+  kept: number[];
+}
+
+export interface CurrentCard {
+  key: string;
+  /** Course name from the seed stage, or null before it ends. */
+  name: string | null;
+  state: string | null;
+  attempt: number;
+  startedAt: string;
+  elapsedSeconds: number;
+  /** The marker was left behind: the driver process is not alive. */
+  stalled: boolean;
+  stages: StageCell[];
+  holes: HoleProgress;
+}
+
+export interface PendingItem {
+  key: string;
+  name: string | null;
+  state: string | null;
+  /** 1-based place in run.json `toRun`. */
+  position: number;
+  /** Ledger rows from before this start (attempt 1 and up). */
+  priorAttempts: number;
+  lastPriorStatus: string | null;
+  lastPriorFailureClass: string | null;
+}
+
+export interface CompletedItem {
+  key: string;
+  name: string | null;
+  state: string | null;
+  /** The newest ledger row's status, as written ("ok", "failed", "skipped", or anything else). */
+  status: string;
+  /** For a skipped row this holds the skip reason. */
+  failureClass: string | null;
+  attempt: number;
+  endedAt: string | null;
+  seconds: number | null;
+  /** The newest row belongs to the latest start (its `started` is not before run.json `startedAt`). */
+  thisStart: boolean;
+  /** Failed, the driver is alive and the course is in this start's list: a retry may still come. */
+  mayRetry: boolean;
+  /** Failed and the driver is not alive: a resumed batch runs it again (it has no done mark). */
+  retryOnResume: boolean;
+}
+
+export interface BoardCounts {
+  /** Courses in this start's list, or null without a run file. */
+  toRun: number | null;
+  pending: number | null;
+  current: number;
+  ok: number;
+  failed: number;
+  skipped: number;
+  /** Completed courses whose status is none of ok, failed, skipped. */
+  other: number;
+}
+
+export interface BoardEta {
+  /** Mean `seconds` of this start's ok rows; null with none. */
+  meanOkSeconds: number | null;
+  /** (pending + current) x meanOkSeconds / workers; null when it cannot be worked out. */
+  remainingSeconds: number | null;
+}
+
+export interface BoardRun {
+  id: RunId;
+  hasRunFile: boolean;
+  startedAt: string | null;
+  live: boolean;
+  workers: number | null;
+  /** Short commit id of the driver code. */
+  gitCommit: string | null;
+  /** null for the main pass. Reprocess passes are not shown in this version. */
+  pass: string | null;
+  stagesArg: string | null;
+  /** The work list file changed since the run started (hash differs), or cannot be read. */
+  worklistChanged: boolean;
+  /** This run folder is the one the review pages read (LOCAL_REVIEW_RUN_ROOT), so course links are safe. */
+  reviewLinkable: boolean;
+}
+
+export interface BoardResponse {
+  run: BoardRun;
+  counts: BoardCounts;
+  eta: BoardEta;
+  /** null: unknown, because the run has no run file (made with older driver code). */
+  pending: PendingItem[] | null;
+  current: CurrentCard[];
+  completed: CompletedItem[];
+  generatedAt: string;
+}
+
+export interface LogResponse {
+  key: string;
+  attempt: number;
+  /** The last part of the attempt log with vendor ids hidden, or null when withheld or missing. */
+  tail: string | null;
+  /** Why the tail is null, in words for the screen. */
+  note: string | null;
+}
+
+export interface ApiError {
+  error: string;
+}

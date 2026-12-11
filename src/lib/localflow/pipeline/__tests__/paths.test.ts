@@ -1,0 +1,42 @@
+import { describe, it, expect } from "vitest";
+import path from "node:path";
+import { getRunsRoot, isValidRunId, runDir, runFilePath, ledgerPath, runningDir, markerPath, timingPath, holesDir, logPath } from "../paths";
+import { K1 } from "./helpers";
+
+describe("getRunsRoot", () => {
+  it("fails when unset or relative", () => {
+    expect(getRunsRoot({}).ok).toBe(false);
+    expect(getRunsRoot({ LOCAL_PIPELINE_RUNS_ROOT: "rel/x" }).ok).toBe(false);
+  });
+  it("resolves an absolute path", () => {
+    expect(getRunsRoot({ LOCAL_PIPELINE_RUNS_ROOT: "/a/b/../c" })).toEqual({ ok: true, root: "/a/c" });
+  });
+});
+
+describe("isValidRunId", () => {
+  it.each(["run", "a/b", "premium-run-2026-12-01/run", "a.b_c/d-e"])("accepts %s", (id) => expect(isValidRunId(id)).toBe(true));
+  it.each(["", "..", "../x", "a/..", "/abs", "a/b/c", ".hidden", "a/.b", "a//b", "a b", "a\\b", "a/", "x\0y"])("rejects %j", (id) => expect(isValidRunId(id)).toBe(false));
+  it("rejects non-strings", () => expect(isValidRunId(5 as unknown as string)).toBe(false));
+});
+
+describe("path builders", () => {
+  const root = "/data";
+  it("builds the layout", () => {
+    expect(runDir(root, "a/b")).toBe("/data/a/b");
+    expect(runFilePath(root, "a")).toBe("/data/a/state/run.json");
+    expect(ledgerPath(root, "a")).toBe("/data/a/state/ledger.jsonl");
+    expect(runningDir(root, "a")).toBe("/data/a/state/running");
+    expect(markerPath(root, "a", K1)).toBe(path.join("/data/a/state/running", `${K1}.json`));
+    expect(timingPath(root, "a", K1)).toBe(path.join("/data/a/runs", K1, "timing.json"));
+    expect(holesDir(root, "a", K1)).toBe(path.join("/data/a/runs", K1, "holes"));
+    expect(logPath(root, "a", K1, 3)).toBe(path.join("/data/a/logs", `${K1}.attempt3.log`));
+  });
+  it("throws on a bad id, key or attempt", () => {
+    expect(() => runDir(root, "../x")).toThrow();
+    expect(() => runDir(root, "/etc")).toThrow();
+    expect(() => markerPath(root, "a", "../x")).toThrow();
+    expect(() => timingPath(root, "a", "input_cache")).toThrow();
+    expect(() => logPath(root, "a", K1, -1)).toThrow();
+    expect(() => logPath(root, "a", K1, 1.5)).toThrow();
+  });
+});

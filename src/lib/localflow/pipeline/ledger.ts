@@ -1,0 +1,60 @@
+// ledger.ts — pure parser for state/ledger.jsonl (append only; the last line may be half written).
+// A row carries no vendor id. The ids come back separately in `vendorIds`, which is SERVER-ONLY.
+
+import { isValidCourseKey } from "@/lib/localflow/config";
+
+export interface LedgerRow {
+  key: string;
+  /** 0 for a skip row. */
+  attempt: number;
+  started: string | null;
+  ended: string | null;
+  seconds: number | null;
+  /** As written ("ok", "failed", "skipped", or anything else). */
+  status: string;
+  failureClass: string | null;
+}
+
+export interface ParsedLedger {
+  rows: LedgerRow[];
+  /** key -> vendor id. Never put this in a response. */
+  vendorIds: Map<string, string>;
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+function parseLine(line: string): { row: LedgerRow; vendorId: string | null } | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const key = str(o.key);
+  const status = str(o.status);
+  if (key === null || status === null || !isValidCourseKey(key)) return null;
+  const attempt = num(o.attempt);
+  const row: LedgerRow = {
+    key, status,
+    attempt: attempt !== null && Number.isInteger(attempt) && attempt >= 0 ? attempt : 0,
+    started: str(o.started), ended: str(o.ended), seconds: num(o.seconds), failureClass: str(o.failureClass),
+  };
+  return { row, vendorId: str(o.golfapiId) };
+}
+
+/** Parse the ledger text. Blank and broken lines (including a half-written last line) are skipped. */
+export function parseLedger(text: string): ParsedLedger {
+  const rows: LedgerRow[] = [];
+  const vendorIds = new Map<string, string>();
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    const parsed = parseLine(line);
+    if (!parsed) continue;
+    rows.push(parsed.row);
+    if (parsed.vendorId) vendorIds.set(parsed.row.key, parsed.vendorId);
+  }
+  return { rows, vendorIds };
+}

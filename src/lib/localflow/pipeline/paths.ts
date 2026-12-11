@@ -1,0 +1,66 @@
+// paths.ts — pure path resolution for the pipeline console, always inside LOCAL_PIPELINE_RUNS_ROOT.
+//
+//   <root>/<id>/state/run.json | ledger.jsonl | running/<key>.json     (id = 1 or 2 folder names)
+//   <root>/<id>/logs/<key>.attempt<N>.log
+//   <root>/<id>/runs/<key>/timing.json | holes/NN.json
+// Everything here is read only. The browser never sends a folder path, only an id the server listed.
+
+import path from "node:path";
+import { isValidCourseKey } from "@/lib/localflow/config";
+
+export class PipelinePathError extends Error {}
+
+/** The runs root from LOCAL_PIPELINE_RUNS_ROOT: an absolute path, no default. */
+export function getRunsRoot(env: Record<string, string | undefined> = process.env): { ok: true; root: string } | { ok: false; error: string } {
+  const raw = env.LOCAL_PIPELINE_RUNS_ROOT;
+  if (!raw) return { ok: false, error: "LOCAL_PIPELINE_RUNS_ROOT is not set (absolute path of the folder that holds the batch run folders)" };
+  if (!path.isAbsolute(raw) || raw.includes("\0")) return { ok: false, error: "LOCAL_PIPELINE_RUNS_ROOT must be an absolute path" };
+  return { ok: true, root: path.resolve(raw) };
+}
+
+const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** True for a run id: 1 or 2 plain folder names joined by "/", no "..". */
+export function isValidRunId(id: unknown): id is string {
+  if (typeof id !== "string") return false;
+  const parts = id.split("/");
+  return parts.length >= 1 && parts.length <= 2 && parts.every((p) => SEGMENT.test(p) && !p.includes(".."));
+}
+
+function inside(root: string, p: string): string {
+  const resolved = path.resolve(p);
+  if (resolved !== root && !resolved.startsWith(root + path.sep)) throw new PipelinePathError("path escapes the runs root");
+  return resolved;
+}
+
+function assertKey(key: string): void {
+  if (typeof key !== "string" || !isValidCourseKey(key) || key.includes("/") || key.includes("\\") || key.includes("\0")) {
+    throw new PipelinePathError(`invalid course key '${String(key).slice(0, 80)}'`);
+  }
+}
+
+/** The run folder for an id, checked to be inside the root. */
+export function runDir(root: string, id: string): string {
+  if (!isValidRunId(id)) throw new PipelinePathError("invalid run id");
+  return inside(root, path.join(root, id));
+}
+export const stateDir = (root: string, id: string): string => path.join(runDir(root, id), "state");
+export const runFilePath = (root: string, id: string): string => path.join(stateDir(root, id), "run.json");
+export const ledgerPath = (root: string, id: string): string => path.join(stateDir(root, id), "ledger.jsonl");
+export const runningDir = (root: string, id: string): string => path.join(stateDir(root, id), "running");
+export function markerPath(root: string, id: string, key: string): string {
+  assertKey(key);
+  return path.join(runningDir(root, id), `${key}.json`);
+}
+/** `<run>/runs/<key>`: the per-course folder. */
+export function courseDir(root: string, id: string, key: string): string {
+  assertKey(key);
+  return path.join(runDir(root, id), "runs", key);
+}
+export const timingPath = (root: string, id: string, key: string): string => path.join(courseDir(root, id, key), "timing.json");
+export const holesDir = (root: string, id: string, key: string): string => path.join(courseDir(root, id, key), "holes");
+export function logPath(root: string, id: string, key: string, attempt: number): string {
+  assertKey(key);
+  if (!Number.isInteger(attempt) || attempt < 0) throw new PipelinePathError("invalid attempt");
+  return path.join(runDir(root, id), "logs", `${key}.attempt${attempt}.log`);
+}

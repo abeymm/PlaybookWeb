@@ -19,7 +19,8 @@ export default function LocalLayout({ children }: { children: React.ReactNode })
         <span className="text-xs text-muted-foreground">
           pick an OSM course from the local cache → generate on this Mac → correct → export a .playbook
         </span>
-        <Link href="/local/review" className="ml-auto text-xs underline">Review queue</Link>
+        <Link href="/local/pipeline" className="ml-auto text-xs underline">Pipeline</Link>
+        <Link href="/local/review" className="text-xs underline">Review queue</Link>
         <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-400">
           dev server only · no S3 · no Lambda
         </span>
