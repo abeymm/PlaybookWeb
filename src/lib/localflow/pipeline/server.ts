@@ -22,7 +22,7 @@ import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
 import { holeProgress } from "./holes";
-import { blockerFor, controlFor, earlierProcessAlive, resetControlCaches, type ControlDeps } from "./controlFacts";
+import { blockerFor, controlFor, earlierProcessAlive, lockHeldBy, resetControlCaches, type ControlDeps } from "./controlFacts";
 import type { BoardResponse, BoardRun, CourseDetailResponse, FinalResponse, HoleResponse, LogResponse, MergedResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
 
@@ -150,7 +150,7 @@ export function listRuns(root: string, opts?: ServerOpts): RunListItem[] {
 
 // ---- per-run readers --------------------------------------------------------------------------
 
-function readLedger(file: string): ParsedLedger {
+export function readLedger(file: string): ParsedLedger {
   const st = lstatOrNull(file);
   if (!st || !st.isFile()) return { rows: [], vendorIds: new Map() };
   const hit = ledgerCache.get(file);
@@ -295,7 +295,7 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
     ok: true,
     board: {
       run: boardRun(root, id, run, live, wl.changed, c),
-      control: controlFor(root, id, run, live, b, opts ?? {}, c.env, c.now(), !live && earlierProcessAlive(markers, opts ?? {})),
+      control: controlFor(root, id, run, live, b, opts ?? {}, c.env, c.now(), !live && earlierProcessAlive(markers, opts ?? {}), !live && lockHeldBy(root, id, c)),
       counts: b.counts, eta: b.eta, pending: b.pending?.map((x) => ({ ...x, lastPriorFailureClass: hide(x.lastPriorFailureClass) })) ?? null, current: b.current,
       completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), generatedAt: new Date(c.now()).toISOString(),
     },

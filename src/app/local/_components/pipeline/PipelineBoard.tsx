@@ -62,7 +62,7 @@ export default function PipelineBoard() {
 
   const onControlDone = (action: ControlAction, runId: string) => {
     if (runId !== selectedRef.current) return; // a late answer for another run
-    if (action === "resume") fastUntil.current = { run: runId, until: Date.now() + RESUME_FAST_MS };
+    if (action === "resume" || action === "start") fastUntil.current = { run: runId, until: Date.now() + RESUME_FAST_MS };
     boardPoll.refetch();
   };
 

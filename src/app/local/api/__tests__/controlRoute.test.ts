@@ -93,4 +93,24 @@ describe("the control route", () => {
     expect(j.error).toContain("older driver code");
     expect(fs.existsSync(path.join(root, "grp/old/state/control"))).toBe(false);
   });
+  it("start needs a 64 lower-case hex sha; any other action rejects a sha", async () => {
+    const good = "a".repeat(64);
+    const at = "2026-12-10T23:10:00.000000+00:00";
+    for (const sha of [undefined, "", "abc", "A".repeat(64), good + "0", 5, null]) expect((await POST(post({ run: "grp/old", action: "start", sha, startedAt: at }))).status).toBe(400);
+    for (const startedAt of [undefined, "", "yesterday", at + "x".repeat(10), 5, null, "2026-12-10 23:10:00"]) expect((await POST(post({ run: "grp/old", action: "start", sha: good, startedAt }))).status).toBe(400);
+    for (const action of ["stop", "pause", "resume", "plan"]) {
+      expect((await POST(post({ run: "grp/old", action, sha: good }))).status).toBe(400);
+      expect((await POST(post({ run: "grp/old", action, startedAt: at }))).status).toBe(400);
+    }
+    expect((await POST(post({ run: "grp/old", action: "plan", sha: null }))).status).toBe(400);
+  });
+  it("start with a good sha and plan are refused with 409 when the run cannot start (nothing written)", async () => {
+    const start = await POST(post({ run: "grp/old", action: "start", sha: "a".repeat(64), startedAt: "2026-12-10T23:10:00.000000+00:00" }));
+    expect(start.status).toBe(409);
+    const plan = await POST(post({ run: "grp/old", action: "plan" }));
+    expect(plan.status).toBe(409);
+    expect(await plan.json()).toMatchObject({ detail: null, error: expect.stringContaining("older driver code") });
+    expect((await POST(post({ run: "grp/none", action: "plan" }))).status).toBe(404);
+    expect(fs.existsSync(path.join(root, "grp/old/state/control"))).toBe(false);
+  });
 });

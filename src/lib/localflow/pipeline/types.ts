@@ -172,6 +172,9 @@ export interface RunControl {
   /** Why the run cannot be started again from the console, in words for the screen, naming the setting and never a
    *  value (no path, no id, no secret); null when `resumable`. Shown as the warning before a stop. */
   resumeBlocked: string | null;
+  /** Why "Run the list" (plan, then start with a possibly changed work list) is not offered, in words for the screen;
+   *  null when it is. Same checks as Resume except the work list hash. */
+  startBlocked: string | null;
   /** Courses a new start would run: pending, failed without a done mark (cut-off ones included), left markers. */
   unfinished: number;
   /** When the driver recorded its end, ISO 8601; null while alive, after a crash, or for older driver code. */
@@ -180,12 +183,44 @@ export interface RunControl {
 
 /** pause: finish the running courses, start no new one, then exit. stop: start no new one, cut the running
  *  courses off after the grace time. resume: start the run again from its recorded start. */
-export type ControlAction = "stop" | "pause" | "resume";
+export type ControlAction = "stop" | "pause" | "resume" | "plan" | "start";
 
 /** Body of POST /local/api/pipeline/control. */
 export interface ControlRequest {
   run: RunId;
   action: ControlAction;
+  /** Required for "start" (64 lower-case hex, the `sha` of the plan the owner confirmed); rejected for any other action. */
+  sha?: string;
+  /** Required for "start" (the `startedAt` of the plan: the recorded start it was built from); rejected for any other action. */
+  startedAt?: string;
+}
+
+/** One course of a plan preview. No vendor id. */
+export interface PlanCourse {
+  key: string;
+  /** "club · course"; null when both are unknown. */
+  name: string | null;
+  /** "city, state"; null when both are unknown. */
+  place: string | null;
+  /** new: no earlier try; failed: its last try failed; cut-off: a stop interrupted it. */
+  last: "new" | "failed" | "cut-off";
+}
+
+/** Answer of action "plan": what a start would run now. `sha` is what "start" must send back. */
+export interface PlanResponse {
+  run: RunId;
+  sha: string;
+  /** `startedAt` of the run.json the plan was built from; "start" must send it back. */
+  startedAt: string;
+  rows: number;
+  inScope: number;
+  done: number;
+  skipped: number;
+  beyondLimit: number;
+  toRun: number;
+  /** The first 200 courses in run order. */
+  shown: PlanCourse[];
+  counts: { fresh: number; failedBefore: number; cutOff: number };
 }
 
 export interface ControlResponse {

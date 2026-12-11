@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { LOCAL_PATHS, PLAYBOOK_ROOT } from "@/lib/localflow/config";
 import { idSecretAvailable } from "@/lib/localflow/bookServer";
-import { checkedPaths, controlState, resumeBlocker, unfinishedCount, WORKLIST_TOO_LARGE, type CheckedPaths, type ControlFacts } from "./control";
+import { checkedPaths, controlState, resumeBlocker, startBlocker, unfinishedCount, worklistPathOf, WORKLIST_TOO_LARGE, type CheckedPaths, type ControlFacts } from "./control";
 import { runDir, stateDir } from "./paths";
 import type { Marker, RunFile } from "./runfile";
 import type { CompletedItem, CurrentCard, PendingItem, RunControl } from "./types";
@@ -24,6 +24,22 @@ export interface SpawnHandle {
   unref: () => void;
 }
 
+/** The plan child (run synchronously, no shell, output capped). */
+export interface PlanRequest {
+  command: string;
+  args: string[];
+  options: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBuffer: number };
+}
+export interface PlanResult {
+  /** Exit code; null when killed or not started. */
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  /** Output went over the cap (the child was killed). */
+  overflow: boolean;
+}
+
 /** Injection points for the control side; the defaults are the real Keychain, process table and clock. */
 export interface ControlDeps {
   trainingRoots?: string[];
@@ -34,6 +50,8 @@ export interface ControlDeps {
   loadSecret?: () => string | null;
   spawnDetached?: (req: SpawnRequest) => SpawnHandle;
   sleep?: (ms: number) => Promise<void>;
+  /** Runs the plan child to its end (default: spawnSync). Tests inject it. */
+  runPlan?: (req: PlanRequest) => PlanResult;
   scrub?: (text: string) => string;
   /** Signal 0 to the process group of `pid` (default `process.kill(-pid, 0)`); throws like it. Tests inject it. */
   killGroup?: (pid: number) => void;
@@ -49,7 +67,10 @@ export function resetControlCaches(): void {
   blockerCache.clear();
   hashCache.clear();
 }
-export const forgetBlocker = (root: string, id: string): void => void blockerCache.delete(`${root}\0${id}`);
+export const forgetBlocker = (root: string, id: string): void => {
+  blockerCache.delete(`${root}\0${id}\0resume`);
+  blockerCache.delete(`${root}\0${id}\0start`);
+};
 
 export const controlDirOf = (root: string, id: string): string => path.join(stateDir(root, id), "control");
 export const stopFileOf = (root: string, id: string): string => path.join(controlDirOf(root, id), "stop.json");
@@ -93,13 +114,13 @@ function defaultTrainingRoots(): string[] {
 }
 
 /** SHA-256 of a plain file, recomputed only when its size or write time changes; null when unreadable; a file over 64 MB is not read. */
-function hashFile(file: string): string | null {
+function hashFile(file: string, fresh = false): string | null {
   try {
     const st = fs.statSync(file);
     if (!st.isFile()) return null;
     if (st.size > MAX_WORKLIST_BYTES) return WORKLIST_TOO_LARGE;
     const hit = hashCache.get(file);
-    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.sha;
+    if (!fresh && hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.sha;
     const sha = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
     hashCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, sha });
     return sha;
@@ -108,7 +129,8 @@ function hashFile(file: string): string | null {
   }
 }
 
-export function buildFacts(root: string, id: string, deps: ControlDeps, env: Record<string, string | undefined>): ControlFacts {
+/** `fresh`: the work list hash is always recomputed (never taken from the size+write time cache). */
+export function buildFacts(root: string, id: string, deps: ControlDeps, env: Record<string, string | undefined>, fresh = false): ControlFacts {
   return {
     runDir: realOrNull(runDir(root, id)) ?? runDir(root, id),
     allowedPython: deps.allowedPython ?? LOCAL_PATHS.python,
@@ -117,7 +139,7 @@ export function buildFacts(root: string, id: string, deps: ControlDeps, env: Rec
     serverEnv: env,
     exists: (p) => fs.existsSync(p),
     realpath: realOrNull,
-    worklistSha256: hashFile,
+    worklistSha256: (file) => hashFile(file, fresh),
     secretAvailable: (name) => {
       if (deps.secretAvailable) return deps.secretAvailable(name);
       return name === "GOLFAPI_KEY" ? Boolean(env.GOLFAPI_KEY) : idSecretAvailable();
@@ -130,16 +152,43 @@ export function checkedFor(root: string, id: string, run: RunFile, deps: Control
   return run.launch === null ? null : checkedPaths(run.launch, buildFacts(root, id, deps, env));
 }
 
-/** The resume blocker of a run, cached about 5 s per run unless `fresh`. */
+/**
+ * The resume blocker (or, with mode "start", the start blocker) of a run, cached about 5 s per run and mode unless `fresh`.
+ * `confirmedSha` (start only) is never cached: the hash must be compared now.
+ */
 export function blockerFor(
   root: string, id: string, run: RunFile, deps: ControlDeps, env: Record<string, string | undefined>, now: number, fresh = false,
+  mode: "resume" | "start" = "resume", confirmedSha?: string,
 ): string | null {
-  const key = `${root}\0${id}`;
+  const key = `${root}\0${id}\0${mode}`;
   const hit = blockerCache.get(key);
-  if (!fresh && hit && now - hit.at < BLOCKER_TTL_MS && hit.startedAt === run.startedAt) return hit.value;
-  const value = resumeBlocker(run, buildFacts(root, id, deps, env));
-  blockerCache.set(key, { at: now, startedAt: run.startedAt, value });
+  const useCache = !fresh && confirmedSha === undefined;
+  if (useCache && hit && now - hit.at < BLOCKER_TTL_MS && hit.startedAt === run.startedAt) return hit.value;
+  const facts = buildFacts(root, id, deps, env, confirmedSha !== undefined);
+  const value = mode === "start" ? startBlocker(run, facts, confirmedSha) : resumeBlocker(run, facts);
+  if (confirmedSha === undefined) blockerCache.set(key, { at: now, startedAt: run.startedAt, value });
   return value;
+}
+
+/** SHA-256 of the work list the recorded start names, now; null when it cannot be read (call after a blocker came back null). */
+export function currentWorklistSha(root: string, id: string, run: RunFile, deps: ControlDeps, env: Record<string, string | undefined>): string | null {
+  const wl = run.launch === null ? null : worklistPathOf(run.launch);
+  const f = buildFacts(root, id, deps, env, true);
+  const real = wl === null ? null : f.realpath(wl);
+  const sha = real === null ? null : f.worklistSha256(real);
+  return sha === WORKLIST_TOO_LARGE ? null : sha;
+}
+
+/** True when state/lock.json names a live process of this host. */
+export function lockHeldBy(root: string, id: string, c: { hostname: string; isAlive: (pid: number) => boolean }): boolean {
+  try {
+    const file = path.join(stateDir(root, id), "lock.json");
+    if (!fs.lstatSync(file).isFile()) return false;
+    const v = JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: unknown; host?: unknown };
+    return typeof v.pid === "number" && Number.isInteger(v.pid) && v.pid > 0 && v.host === c.hostname && c.isAlive(v.pid);
+  } catch {
+    return false;
+  }
 }
 
 export interface BoardParts {
@@ -171,7 +220,7 @@ export function earlierProcessAlive(markers: Marker[], deps: ControlDeps): boole
 
 /** The RunControl of a run from files only. `run` is null when there is no readable run file. */
 export function controlFor(
-  root: string, id: string, run: RunFile | null, alive: boolean, parts: BoardParts, deps: ControlDeps, env: Record<string, string | undefined>, now: number, earlierAlive = false,
+  root: string, id: string, run: RunFile | null, alive: boolean, parts: BoardParts, deps: ControlDeps, env: Record<string, string | undefined>, now: number, earlierAlive = false, lockHeld = false,
 ): RunControl {
   const unfinished = unfinishedCount(parts);
   if (run === null) {
@@ -180,5 +229,6 @@ export function controlFor(
   return controlState({
     hasRunFile: true, alive, controlVersion: run.controlVersion, stopRequested: stopWaiting(root, id), pauseRequested: pauseWaiting(root, id),
     endedReason: run.ended?.reason ?? null, endedAt: run.ended?.at ?? null, blocker: blockerFor(root, id, run, deps, env, now), unfinished, earlierAlive: !alive && earlierAlive,
+    startBlocker: blockerFor(root, id, run, deps, env, now, false, "start"), lockHeld,
   });
 }

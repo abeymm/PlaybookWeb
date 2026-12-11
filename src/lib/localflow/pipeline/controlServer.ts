@@ -2,28 +2,29 @@
 // Resume starts the driver again from the recorded start command after control.ts has checked it.
 // The recorded start command (paths, argv, env) never appears in an answer: only fixed sentences and a scrubbed log tail.
 
-import { spawn, type SpawnOptions } from "node:child_process";
+import { spawn, spawnSync, type SpawnOptions } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { scrubSecret } from "@/lib/localflow/book";
 import { loadIdSecret } from "@/lib/localflow/bookServer";
-import { buildResumeSpec, childEnv, RESUME_WAIT } from "./control";
-import { blockerFor, checkedFor, earlierProcessAlive, controlDirOf, forgetBlocker, pauseWaiting, stopWaiting, type SpawnHandle, type SpawnRequest } from "./controlFacts";
-import { isValidRunId, stateDir } from "./paths";
+import { ALREADY_RUNNING, buildResumeSpec, childEnv, LOCK_HELD, RESUME_WAIT, START_WAIT } from "./control";
+import { blockerFor, checkedFor, currentWorklistSha, earlierProcessAlive, controlDirOf, forgetBlocker, lockHeldBy, pauseWaiting, stopWaiting, type PlanRequest, type PlanResult, type SpawnHandle, type SpawnRequest } from "./controlFacts";
+import { buildPlanSpec, parsePlanLine, toPlanResponse } from "./plan";
+import { isValidRunId, ledgerPath, stateDir } from "./paths";
 import { redactIds } from "./redact";
-import type { LaunchRecord } from "./runfile";
-import { ctxOf, driverAlive, listRuns, readMarkers, readRun, vendorIdsFor, type Ctx, type ServerOpts } from "./server";
-import type { RunPhase } from "./types";
+import type { LaunchRecord, RunFile } from "./runfile";
+import { ctxOf, driverAlive, listRuns, readLedger, readMarkers, readRun, vendorIdsFor, type Ctx, type ServerOpts } from "./server";
+import type { PlanResponse, RunPhase } from "./types";
 
-export type { SpawnRequest, SpawnHandle } from "./controlFacts";
+export type { SpawnRequest, SpawnHandle, PlanRequest, PlanResult } from "./controlFacts";
 
-export type ControlOutcome =
-  | { ok: true; phase: RunPhase; note: string | null }
-  | { ok: false; status: 404 | 409 | 500; error: string; detail: string | null };
+type Refused = { ok: false; status: 404 | 409 | 500; error: string; detail: string | null };
+export type ControlOutcome = { ok: true; phase: RunPhase; note: string | null } | Refused;
+export type PlanOutcome = { ok: true; plan: PlanResponse } | Refused;
 
-const refuse = (error: string): ControlOutcome => ({ ok: false, status: 409, error, detail: null });
-const NOT_FOUND: ControlOutcome = { ok: false, status: 404, error: "no such run", detail: null };
+const refuse = (error: string): Refused => ({ ok: false, status: 409, error, detail: null });
+const NOT_FOUND: Refused = { ok: false, status: 404, error: "no such run", detail: null };
 const OLD_DRIVER = "This run was started by older driver code. Stop it in its terminal with Ctrl-C.";
 const NO_PAUSE = "This run was started by driver code that has no pause. Stop is available.";
 const CONTROL_LINK = "The control folder is a link, so the console will not write there.";
@@ -119,17 +120,6 @@ function realSpawn(req: SpawnRequest): SpawnHandle {
 
 const stampOf = (ms: number): string => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 
-function lockHeldHere(root: string, id: string, c: Ctx): boolean {
-  try {
-    const file = path.join(stateDir(root, id), "lock.json");
-    if (!fs.lstatSync(file).isFile()) return false;
-    const v = JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: unknown; host?: unknown };
-    return typeof v.pid === "number" && Number.isInteger(v.pid) && v.pid > 0 && v.host === c.hostname && c.isAlive(v.pid);
-  } catch {
-    return false;
-  }
-}
-
 interface Begun {
   handle: SpawnHandle;
   logFile: string;
@@ -138,22 +128,36 @@ interface Begun {
   scrub: (t: string) => string;
 }
 
-function openLog(dir: string, now: number): { fd: number; file: string } {
+function openLog(dir: string, now: number, word: string): { fd: number; file: string } {
   const file = path.join(dir, `driver.${stampOf(now)}.log`);
   const fd = fs.openSync(file, "wx", 0o600);
-  fs.writeSync(fd, `${new Date(now).toISOString()} resume\n`);
+  fs.writeSync(fd, `${new Date(now).toISOString()} ${word}\n`);
   return { fd, file };
 }
 
-/** Everything up to and including the spawn. Synchronous on purpose: no other call can slip in between the checks and the start. */
-function begin(root: string, id: string, opts: ServerOpts | undefined, c: Ctx): Begun | ControlOutcome {
+/** What the owner confirmed in the preview: the work list hash and the recorded start it was built from. */
+type Confirm = { sha: string; startedAt: string };
+type Gated = { run: RunFile; launch: LaunchRecord };
+
+/** The checks every start shares (Resume, plan, Start): listed run state, then the blocker of the mode. Writes nothing. */
+function gate(root: string, id: string, opts: ServerOpts | undefined, c: Ctx, mode: "resume" | "start", confirm?: Confirm): Gated | Refused {
   const run = readRun(root, id);
   if (run === null) return refuse("This run has no record of its start, so the console cannot start it again.");
-  if (driverAlive(run, c)) return refuse("This run is already running.");
-  if (earlierProcessAlive(readMarkers(root, id), opts ?? {})) return refuse(RESUME_WAIT);
-  if (lockHeldHere(root, id, c)) return refuse("Another driver holds the lock of this run folder.");
-  const blocker = blockerFor(root, id, run, opts ?? {}, c.env, c.now(), true);
-  if (blocker !== null || run.launch === null) return refuse(blocker ?? "The recorded start command is missing.");
+  if (driverAlive(run, c)) return refuse(ALREADY_RUNNING);
+  if (earlierProcessAlive(readMarkers(root, id), opts ?? {})) return refuse(mode === "start" ? START_WAIT : RESUME_WAIT);
+  if (lockHeldBy(root, id, c)) return refuse(LOCK_HELD);
+  if (confirm !== undefined && run.startedAt !== confirm.startedAt) return refuse("This run was started again after the preview. Open the preview again.");
+  const blocker = blockerFor(root, id, run, opts ?? {}, c.env, c.now(), true, mode, confirm?.sha);
+  return blocker !== null || run.launch === null ? refuse(blocker ?? "The recorded start command is missing.") : { run, launch: run.launch };
+}
+
+/** Everything up to and including the spawn. Synchronous on purpose: no other call can slip in between the checks and the start.
+ *  With `sha` (Start) the work list must have exactly that hash; without it (Resume) it must be the one recorded at the start. */
+function begin(root: string, id: string, opts: ServerOpts | undefined, c: Ctx, confirm?: Confirm): Begun | ControlOutcome {
+  const g = gate(root, id, opts, c, confirm === undefined ? "resume" : "start", confirm);
+  if ("ok" in g) return g;
+  const { run } = g;
+  if (run.launch === null) return refuse("The recorded start command is missing.");
   const bad = ensureControlDir(root, id);
   if (bad) return refuse(bad);
   const secrets: Record<string, string> = {};
@@ -169,7 +173,7 @@ function begin(root: string, id: string, opts: ServerOpts | undefined, c: Ctx): 
   const spec = buildResumeSpec(run.launch, checked);
   let fd: number | null = null;
   try {
-    const log = openLog(controlDirOf(root, id), c.now());
+    const log = openLog(controlDirOf(root, id), c.now(), confirm === undefined ? "resume" : "start");
     fd = log.fd;
     const req: SpawnRequest = {
       command: spec.command, args: spec.args,
@@ -203,11 +207,17 @@ function readLogTail(file: string): string {
 
 const USEFUL = (l: string): boolean => l.startsWith("batch refused to start") || l.startsWith("[batch_us]") || l.startsWith("usage:") || l.includes("error:");
 
+/** The last useful lines of driver output, scrubbed and with ids and recorded values hidden; null when there is none. */
+function hiddenDetail(text: string, root: string, id: string, launch: LaunchRecord, scrub: (t: string) => string): string | null {
+  const lines = text.split("\n").map((l) => l.trim()).filter(USEFUL).slice(-DETAIL_LINES);
+  if (lines.length === 0) return null;
+  return redactIds(scrub(lines.join("\n")), [...launchValues(launch), ...vendorIdsFor(root, id)]).slice(0, DETAIL_CHARS);
+}
+
 function failure(root: string, id: string, b: Begun): ControlOutcome {
-  const lines = readLogTail(b.logFile).split("\n").map((l) => l.trim()).filter(USEFUL).slice(-DETAIL_LINES);
-  if (lines.length === 0) return { ok: false, status: 500, error: NO_DETAIL, detail: null };
-  const hidden = redactIds(b.scrub(lines.join("\n")), [...launchValues(b.launch), ...vendorIdsFor(root, id)]);
-  return { ok: false, status: 500, error: "The driver ended right after starting.", detail: hidden.slice(0, DETAIL_CHARS) };
+  const detail = hiddenDetail(readLogTail(b.logFile), root, id, b.launch, b.scrub);
+  if (detail === null) return { ok: false, status: 500, error: NO_DETAIL, detail: null };
+  return { ok: false, status: 500, error: "The driver ended right after starting.", detail };
 }
 
 /**
@@ -229,8 +239,8 @@ async function waitForStart(root: string, id: string, b: Begun, opts: ServerOpts
   return { ok: true, phase: "paused", note: "Still starting. The board updates when the driver is up." };
 }
 
-/** Start a stopped run again from its recorded start command. One call per run at a time. */
-export async function resumeRun(root: string, id: string, opts?: ServerOpts): Promise<ControlOutcome> {
+/** Start the driver from the recorded start command. One call per run at a time. */
+async function launchRun(root: string, id: string, opts: ServerOpts | undefined, confirm?: Confirm): Promise<ControlOutcome> {
   if (!isListed(root, id, opts)) return NOT_FOUND;
   const key = `${root}\0${id}`;
   const busy = inFlight();
@@ -238,7 +248,7 @@ export async function resumeRun(root: string, id: string, opts?: ServerOpts): Pr
   busy.add(key);
   try {
     const c = ctxOf(opts);
-    const begun = begin(root, id, opts, c);
+    const begun = begin(root, id, opts, c, confirm);
     if (!("handle" in begun)) return begun;
     const out = await waitForStart(root, id, begun, opts, c);
     forgetBlocker(root, id);
@@ -246,4 +256,81 @@ export async function resumeRun(root: string, id: string, opts?: ServerOpts): Pr
   } finally {
     busy.delete(key);
   }
+}
+
+/** Start a stopped run again from its recorded start command (the work list must be unchanged). */
+export const resumeRun = (root: string, id: string, opts?: ServerOpts): Promise<ControlOutcome> => launchRun(root, id, opts);
+
+/** Start the run with a possibly changed work list, only when its hash now is `sha` and the recorded start is still `startedAt` (both from the plan the owner saw). */
+export const startRun = (root: string, id: string, sha: string, startedAt: string, opts?: ServerOpts): Promise<ControlOutcome> => launchRun(root, id, opts, { sha, startedAt });
+
+// ---- plan -------------------------------------------------------------------------------------
+
+const PLAN_TIMEOUT_MS = 30_000;
+const PLAN_MAX_BYTES = 4 * 1024 * 1024;
+const NO_PREVIEW = "The pipeline code on this Mac does not have the list preview yet.";
+const planFail = (error: string, detail: string | null = null): Refused => ({ ok: false, status: 500, error, detail });
+
+function realRunPlan(req: PlanRequest): PlanResult {
+  const r = spawnSync(req.command, req.args, {
+    cwd: req.options.cwd, env: req.options.env as NodeJS.ProcessEnv, timeout: req.options.timeoutMs, maxBuffer: req.options.maxBuffer,
+    killSignal: "SIGKILL", encoding: "utf8", shell: false, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", timedOut: code === "ETIMEDOUT", overflow: code === "ENOBUFS" };
+}
+
+/** The failure of a plan child, or null when it ended well (exit 0, in time, within the cap). Stderr is shown only through hiddenDetail. */
+function planFailure(res: PlanResult, root: string, id: string, launch: LaunchRecord, opts: ServerOpts | undefined): Refused | null {
+  if (res.timedOut) return planFail("The list preview took longer than 30 seconds.");
+  if (res.overflow) return planFail("The list preview printed too much output.");
+  if (res.code === 0) return null;
+  if (/unrecognized arguments/.test(res.stderr)) return planFail(NO_PREVIEW);
+  return planFail("The list preview failed.", hiddenDetail(res.stderr, root, id, launch, opts?.scrub ?? ((t) => t)));
+}
+
+/** What a start would run now: the driver's `--plan` answer, checked and joined with the run's ledger. Writes nothing. */
+export function planRun(root: string, id: string, opts?: ServerOpts): PlanOutcome {
+  if (!isListed(root, id, opts)) return NOT_FOUND;
+  const key = `${root}\0${id}`;
+  const busy = planInFlight();
+  if (busy.has(key)) return refuse("A preview for this run is already being read.");
+  busy.add(key);
+  try {
+    return planGated(root, id, opts);
+  } finally {
+    busy.delete(key);
+  }
+}
+
+function planInFlight(): Set<string> {
+  const g = globalThis as { __pipelinePlanInFlight?: Set<string> };
+  return (g.__pipelinePlanInFlight ??= new Set<string>());
+}
+
+/** The environment of the plan child: the clean child environment without any AWS value and without secrets; no bytecode written. */
+function planEnv(env: Record<string, string | undefined>, launch: LaunchRecord): Record<string, string> {
+  const out = Object.fromEntries(Object.entries(childEnv(env, launch, {})).filter(([n]) => !n.startsWith("AWS_")));
+  return { ...out, PYTHONDONTWRITEBYTECODE: "1" };
+}
+
+function planGated(root: string, id: string, opts: ServerOpts | undefined): PlanOutcome {
+  const c = ctxOf(opts);
+  const g = gate(root, id, opts, c, "start");
+  if ("ok" in g) return g;
+  const checked = checkedFor(root, id, g.run, opts ?? {}, c.env);
+  if (checked === null) return refuse("The recorded start command is missing.");
+  const spec = buildPlanSpec(g.launch, checked);
+  const options = { cwd: spec.cwd, env: planEnv(c.env, g.launch), timeoutMs: PLAN_TIMEOUT_MS, maxBuffer: PLAN_MAX_BYTES };
+  const res = (opts?.runPlan ?? realRunPlan)({ command: spec.command, args: spec.args, options });
+  const failed = planFailure(res, root, id, g.launch, opts);
+  if (failed) return failed;
+  const plan = parsePlanLine(res.stdout);
+  if (plan === null) {
+    const several = res.stdout.split("\n").filter((l) => l.trim() !== "").length > 1;
+    return planFail("The list preview gave an answer the console cannot read.", several ? "The preview printed more than a preview should. Check the board: if a run started, it shows there." : null);
+  }
+  if (plan.sha !== currentWorklistSha(root, id, g.run, opts ?? {}, c.env)) return planFail("The preview does not match the work list file. Open the preview again.");
+  const markerKeys = new Set(readMarkers(root, id).map((m) => m.key));
+  return { ok: true, plan: toPlanResponse(id, g.run.startedAt, plan, readLedger(ledgerPath(root, id)).rows, markerKeys) };
 }

@@ -5,9 +5,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Chip } from "@/app/admin/_components/ui";
-import { controlButtons, controlFailure, pausingText, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeLocked, resumeOffer } from "@/lib/localflow/pipeline/format";
+import { controlButtons, pausingText, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeLocked, resumeOffer } from "@/lib/localflow/pipeline/format";
 import type { ControlAction, ControlRequest, ControlResponse, CurrentCard, RunControl } from "@/lib/localflow/pipeline/types";
 import { STATUS_CLASS } from "./CompletedLane";
+import { postControlBody } from "./controlApi";
+import StartDialog from "./StartDialog";
 import StopDialog from "./StopDialog";
 
 export interface ControlFailure {
@@ -27,15 +29,8 @@ const PHASE_CLASS: Record<string, string> = {
 const BUTTON = "rounded border border-border px-2 py-0.5 text-xs disabled:opacity-60";
 
 async function postControl(run: string, action: ControlAction): Promise<{ ok: true; body: ControlResponse } | { ok: false; failure: ControlFailure }> {
-  try {
-    const req: ControlRequest = { run, action };
-    const r = await fetch("/local/api/pipeline/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
-    const body: unknown = await r.json().catch(() => null);
-    if (!r.ok) return { ok: false, failure: controlFailure(r.status, body) };
-    return { ok: true, body: body as ControlResponse };
-  } catch (e) {
-    return { ok: false, failure: { error: e instanceof Error ? e.message : "The request failed.", detail: null } };
-  }
+  const r = await postControlBody({ run, action } satisfies ControlRequest);
+  return r.ok ? { ok: true, body: r.body as ControlResponse } : r;
 }
 
 export default function RunControlBar({
@@ -52,6 +47,7 @@ export default function RunControlBar({
   const [busy, setBusy] = useState<ControlAction | null>(null);
   const [failure, setFailure] = useState<ControlFailure | null>(null);
   const [asking, setAsking] = useState<"stop" | "pause" | null>(null);
+  const [planning, setPlanning] = useState(false);
   const [lock, setLock] = useState<{ action: ControlAction; note: string | null; phase: RunControl["phase"] } | null>(null);
   const inFlight = useRef(false);
 
@@ -76,7 +72,8 @@ export default function RunControlBar({
   };
 
   const sameLock = lock !== null && lock.phase === control.phase;
-  const locked = resumeLocked(sameLock && lock.action === "resume", control.phase);
+  const locked = resumeLocked(sameLock && (lock.action === "resume" || lock.action === "start"), control.phase);
+  const canRunList = control.startBlocked === null && control.phase !== "running" && control.phase !== "pausing";
   const pauseLocked = sameLock && lock.action === "pause";
   const buttons = controlButtons(control);
   const shownNote = lock && lock.phase === control.phase ? lock.note : null;
@@ -103,6 +100,9 @@ export default function RunControlBar({
             {busy === "resume" || locked ? "Starting…" : resumeButtonLabel(control)}
           </button>
         )}
+        {canRunList && (
+          <button type="button" disabled={busy !== null || locked} onClick={() => { setFailure(null); setPlanning(true); }} className={BUTTON}>Run the list…</button>
+        )}
       </div>
       {note && <p className="max-w-full break-words text-xs text-muted-foreground">{note}</p>}
       {pauseNote && <p className="min-w-0 max-w-full break-words text-xs text-muted-foreground">{pauseNote}</p>}
@@ -116,6 +116,13 @@ export default function RunControlBar({
           </div>
           {failure.detail && <pre className="mt-1 max-w-full whitespace-pre-wrap break-words text-[11px]">{failure.detail}</pre>}
         </div>
+      )}
+      {planning && (
+        <StartDialog
+          runId={runId}
+          onClose={() => setPlanning(false)}
+          onStarted={(n) => { setPlanning(false); setLock({ action: "start", note: n, phase: control.phase }); onDone("start", runId); }}
+        />
       )}
       {asking !== null && (
         <StopDialog mode={asking} control={control} current={current} busy={busy === asking} failure={failure} onStop={() => void send(asking)} onClose={() => { setAsking(null); setFailure(null); }} />

@@ -192,12 +192,17 @@ function checkSecrets(l: LaunchRecord, f: ControlFacts): string | null {
   return null;
 }
 
-function checkHash(run: RunFile, wl: string, f: ControlFacts): string | null {
+const NOT_NORMAL_START = "The recorded start of this run is not a normal start. Start it once from the terminal.";
+const WL_CHANGED = "The work list changed since this run started (--worklist).";
+const WL_CHANGED_AFTER_PREVIEW = "The work list changed after the preview. Open the preview again.";
+
+/** The work list must exist and be readable in size; `want` (when given) is the hash it must have, else `want.changed` is the sentence. */
+function checkHash(wl: string, f: ControlFacts, want?: { sha: string | null; changed: string }): string | null {
   const real = f.realpath(wl);
   const sha = real === null ? null : f.worklistSha256(real);
   if (sha === WORKLIST_TOO_LARGE) return "The work list file is too large to check (--worklist).";
   if (sha === null) return WL_MISSING;
-  return run.worklist?.sha256 != null && run.worklist.sha256 === sha ? null : "The work list changed since this run started (--worklist).";
+  return want === undefined || (want.sha !== null && want.sha === sha) ? null : want.changed;
 }
 
 function checkPaths(l: LaunchRecord, p: ParsedLaunch, f: ControlFacts): string | null {
@@ -206,20 +211,38 @@ function checkPaths(l: LaunchRecord, p: ParsedLaunch, f: ControlFacts): string |
     ?? checkTailPaths(p.tail, f);
 }
 
-/** The first failing check as a fixed sentence, or null when the recorded start may be run again. */
-export function resumeBlocker(run: RunFile, facts: ControlFacts): string | null {
+function launchBlocker(run: RunFile, facts: ControlFacts, want?: { sha: string | null; changed: string }): string | null {
   const l = run.launch;
   if (l === null || run.controlVersion < 1) {
     return "This run was started by older driver code that did not record its start command. Start it again from the terminal with the same folder name.";
   }
   if (l.argv.includes("<redacted>")) return "The recorded start command holds a hidden value, so the console cannot rebuild it. Start it again from the terminal.";
+  if (l.argv.some((t) => t === "--plan" || t.startsWith("--plan="))) return NOT_NORMAL_START;
   const early = checkAbsolute(l);
   if (early) return early;
   const parsed = parseLaunchArgv(l.argv);
   if (typeof parsed === "string") return parsed;
   const wl = parsed.driver.get("--worklist") as string;
   return checkPython(l, facts) ?? checkScript(l, facts) ?? checkPaths(l, parsed, facts) ?? checkEnv(l, facts) ?? checkSecrets(l, facts)
-    ?? checkHash(run, wl, facts);
+    ?? checkHash(wl, facts, want);
+}
+
+/** The first failing check as a fixed sentence, or null when the recorded start may be run again. */
+export function resumeBlocker(run: RunFile, facts: ControlFacts): string | null {
+  return launchBlocker(run, facts, { sha: run.worklist?.sha256 ?? null, changed: WL_CHANGED });
+}
+
+/** Every check of resumeBlocker except the work list hash comparison (the list must still exist and be readable).
+ *  With `confirmedSha` (the hash the owner saw in the preview) the list must have exactly that hash. */
+export function startBlocker(run: RunFile, facts: ControlFacts, confirmedSha?: string): string | null {
+  return launchBlocker(run, facts, confirmedSha === undefined ? undefined : { sha: confirmedSha, changed: WL_CHANGED_AFTER_PREVIEW });
+}
+
+/** The recorded --worklist value of a launch that parses, else null (only for a launch that passed the checks). */
+export function worklistPathOf(l: LaunchRecord): string | null {
+  const parsed = parseLaunchArgv(l.argv);
+  const v = typeof parsed === "string" ? undefined : parsed.driver.get("--worklist");
+  return typeof v === "string" ? v : null;
 }
 
 // ---- the command and its environment -----------------------------------------------------------
@@ -291,9 +314,26 @@ export interface ControlStateInput {
   unfinished: number;
   /** A course process the dead driver started is still running (see earlierProcessAlive). */
   earlierAlive: boolean;
+  /** startBlocker of the run (null = passes); omitted by callers that do not offer Start. */
+  startBlocker?: string | null;
+  /** The run folder's lock is held by a live driver on this host. */
+  lockHeld?: boolean;
 }
 
 export const RESUME_WAIT = "A course process from the earlier start still seems to be running (checked by process id). Resume becomes available when it ends.";
+
+export const START_WAIT = "A course process from the earlier start still seems to be running (checked by process id). Starting becomes available when it ends.";
+export const ALREADY_RUNNING = "This run is already running.";
+export const LOCK_HELD = "Another driver holds the lock of this run folder.";
+
+/** Why "Run the list" is not offered; null when it is. Mirrors the refusals of startRun. */
+function startBlockedOf(i: ControlStateInput): string | null {
+  if (!i.hasRunFile) return "This run has no record of its start, so the console cannot start it again.";
+  if (i.alive) return ALREADY_RUNNING;
+  if (i.earlierAlive) return START_WAIT;
+  if (i.lockHeld) return LOCK_HELD;
+  return i.startBlocker ?? null;
+}
 
 const OLD_DRIVER_STOP = "This run was started by older driver code. Stop it in its terminal with Ctrl-C.";
 const NO_PAUSE = "This run was started by driver code that has no pause. Stop is available.";
@@ -301,6 +341,10 @@ const NO_RUN_FILE = "This run has no record of its start, so the console cannot 
 
 /** Work out the RunControl of a run from facts only. */
 export function controlState(i: ControlStateInput): RunControl {
+  return { ...controlBase(i), startBlocked: startBlockedOf(i) };
+}
+
+function controlBase(i: ControlStateInput): Omit<RunControl, "startBlocked"> {
   if (!i.hasRunFile) {
     return { phase: "unknown", canStop: false, stopBlocked: null, canPause: false, pauseBlocked: null, resumable: false, canResume: false, resumeBlocked: NO_RUN_FILE, resumeWait: null, unfinished: i.unfinished, endedAt: null };
   }
