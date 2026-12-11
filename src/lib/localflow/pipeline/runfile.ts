@@ -18,6 +18,21 @@ export interface RunFile {
   defaultStages: string[];
   toRun: string[];
   skipped: { key: string; reason: string | null }[];
+  /** `control.version` (0 when absent or not an integer): 1 means the driver takes the lock and obeys stop.json. */
+  controlVersion: number;
+  /** The recorded start command; null when absent or of any wrong shape (never partly trusted). */
+  launch: LaunchRecord | null;
+  /** The driver's recorded normal end; null while alive, after a crash, or for older driver code. */
+  ended: { at: string; reason: string } | null;
+}
+
+export interface LaunchRecord {
+  python: string;
+  script: string;
+  cwd: string;
+  argv: string[];
+  env: Record<string, string>;
+  secretEnv: string[];
 }
 
 export interface Marker {
@@ -45,6 +60,26 @@ function parseSkipped(v: unknown): RunFile["skipped"] {
   return v.flatMap((e) => (isObj(e) && typeof e.key === "string" && isValidCourseKey(e.key) ? [{ key: e.key, reason: str(e.reason) }] : []));
 }
 
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+const allStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+function parseLaunch(v: unknown): LaunchRecord | null {
+  if (!isObj(v) || !nonEmpty(v.python) || !nonEmpty(v.script) || !nonEmpty(v.cwd)) return null;
+  if (!allStrings(v.argv) || !allStrings(v.secretEnv) || !isObj(v.env)) return null;
+  const env = v.env;
+  if (!Object.values(env).every((x) => typeof x === "string")) return null;
+  return { python: v.python, script: v.script, cwd: v.cwd, argv: [...v.argv], env: { ...(env as Record<string, string>) }, secretEnv: [...v.secretEnv] };
+}
+
+function parseEnded(v: unknown): RunFile["ended"] {
+  return isObj(v) && typeof v.at === "string" && typeof v.reason === "string" ? { at: v.at, reason: v.reason } : null;
+}
+
+function parseControlVersion(v: unknown): number {
+  const n = isObj(v) ? v.version : null;
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
 /** Parse state/run.json; null when it is not an object with `startedAt` and a `toRun` list. */
 export function parseRunFile(value: unknown): RunFile | null {
   if (!isObj(value) || typeof value.startedAt !== "string" || !Array.isArray(value.toRun)) return null;
@@ -53,6 +88,7 @@ export function parseRunFile(value: unknown): RunFile | null {
     worklist: parseWorklistRef(value.worklist), workers: num(value.workers), stagesArg: str(value.stagesArg),
     courseRunFlags: strs(value.courseRunFlags), stageOrder: strs(value.stageOrder), optionalStages: strs(value.optionalStages),
     defaultStages: strs(value.defaultStages), toRun: keys(value.toRun), skipped: parseSkipped(value.skipped),
+    controlVersion: parseControlVersion(value.control), launch: parseLaunch(value.launch), ended: parseEnded(value.ended),
   };
 }
 

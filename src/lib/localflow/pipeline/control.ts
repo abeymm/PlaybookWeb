@@ -1,0 +1,319 @@
+// control.ts — pure rules for Stop and Resume. No fs, no process: the server injects the facts it read.
+// Sentences name a setting and never carry a value, a path or an id.
+
+import path from "node:path";
+import type { LaunchRecord, RunFile } from "./runfile";
+import type { PendingItem, CompletedItem, CurrentCard, RunControl } from "./types";
+
+// ---- resume blockers ---------------------------------------------------------------------------
+// run.json is hostile data: exact allow-lists, absolute paths, real paths. The spawn uses the values the checks produced.
+
+export const WORKLIST_TOO_LARGE = "too-large";
+
+export interface ControlFacts {
+  /** Real path of the run folder. */
+  runDir: string;
+  allowedPython: string;
+  /** Real paths. */
+  trainingRoots: string[];
+  /** Real path of the Playbook root. */
+  playbookRoot: string;
+  /** The console's own environment (AWS settings are compared with it, never taken from the run). */
+  serverEnv: Record<string, string | undefined>;
+  exists: (p: string) => boolean;
+  /** Real path, or null when missing. */
+  realpath: (p: string) => string | null;
+  /** SHA-256 of the file now; null when unreadable; WORKLIST_TOO_LARGE for a file over the size limit. Called last. */
+  worklistSha256: (file: string) => string | null;
+  secretAvailable: (name: string) => boolean;
+}
+
+const KNOWN_SECRETS = ["PLAYBOOK_ID_SECRET", "GOLFAPI_KEY"];
+const DRIVER_VALUE = new Set(["--worklist", "--db-dir", "--out-root", "--shards", "--limit", "--workers", "--timeout-min", "--max-frame-m", "--id-col", "--key-col", "--class-col", "--shard-col", "--stages"]);
+const DRIVER_BOOL = new Set(["--allow-partial-greens", "--allow-centerline-fallback", "--cutout"]);
+const TAIL_VALUE = new Set(["--labeler-model", "--bunker-model", "--green-model", "--green-osm-index"]);
+const TAIL_BOOL = new Set(["--read-stats"]);
+const MODEL_FLAGS = ["--labeler-model", "--bunker-model", "--green-model"];
+const AWS_NAMES = ["AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION"];
+
+const shownFlag = (f: string): string => (/^--[a-z][a-z0-9-]{0,40}$/.test(f) ? f : "unreadable");
+const shownName = (n: string): string => (/^[A-Z][A-Z0-9_]{0,63}$/.test(n) ? n : "unreadable");
+const NOT_ALLOWED = (f: string): string => `The recorded start command has a setting the console does not allow (${shownFlag(f)}). Resume it from the terminal.`;
+const TWICE = (f: string): string => `The recorded start command has a setting given twice (${shownFlag(f)}). Resume it from the terminal.`;
+const UNEXPECTED = "The recorded start command has an unexpected word. Resume it from the terminal.";
+const RELATIVE = (what: string): string => `The recorded start command uses a relative path (${what}).`;
+const OUTSIDE_PLAYBOOK = (f: string): string => `A recorded path is outside the Playbook folder (${shownFlag(f)}).`;
+const BAD_OUT_ROOT = "The recorded --out-root is not this run folder.";
+const WL_MISSING = "The work list file is missing (--worklist).";
+const abbreviates = (name: string, target: string): boolean => name.length >= 4 && target.startsWith(name);
+const inside = (real: string, roots: string[]): boolean => roots.some((r) => real.startsWith(r + path.sep));
+
+type Walked = { values: Map<string, string | true> } | { blocked: string };
+
+/** Every token must be an allowed flag (exact name) or the value of a value flag; no flag twice. */
+function walk(tokens: string[], valueFlags: Set<string>, boolFlags: Set<string>): Walked {
+  const values = new Map<string, string | true>();
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok.startsWith("--")) return { blocked: UNEXPECTED };
+    const eq = tok.indexOf("=");
+    const name = eq < 0 ? tok : tok.slice(0, eq);
+    const isValue = valueFlags.has(name);
+    if (!isValue && !boolFlags.has(name)) return { blocked: NOT_ALLOWED(name) };
+    if (values.has(name)) return { blocked: TWICE(name) };
+    if (!isValue) {
+      if (eq >= 0) return { blocked: NOT_ALLOWED(name) };
+      values.set(name, true);
+      continue;
+    }
+    const v = eq >= 0 ? tok.slice(eq + 1) : tokens[++i];
+    if (v === undefined || (eq < 0 && v.startsWith("--"))) return { blocked: UNEXPECTED };
+    values.set(name, v);
+  }
+  return { values };
+}
+
+/** The specific sentences for uploads and non-main passes (matched by prefix, so abbreviations get them too). */
+function specificFlag(tokens: string[]): string | null {
+  const names = tokens.filter((t) => t.startsWith("--")).map((t) => (t.includes("=") ? t.slice(0, t.indexOf("=")) : t));
+  const up = names.find((f) => f.startsWith("--push") || abbreviates(f, "--delete-local-after-push"));
+  if (up) return `This run uploads or deletes files (${shownFlag(up)}). Resume it from the terminal.`;
+  const other = names.find((f) => ["--reprocess", "--retry-sidecar", "--summary"].some((t) => abbreviates(f, t)));
+  return other ? `This start was not a main pass (${shownFlag(other)}). The console resumes the main pass only.` : null;
+}
+
+const BAD_VALUE = (f: string): string => `The recorded start command has a value the console does not allow (${f}). Resume it from the terminal.`;
+const STAGES = new Set(["seed", "generate", "osmfill", "greens", "tees", "elevation", "sidecar", "trees", "cutout", "eval", "compat", "qc", "reviewpack"]);
+const whole = (min: number, max: number) => (v: string): boolean => /^[1-9][0-9]{0,9}$/.test(v) && Number(v) >= min && Number(v) <= max;
+const COLUMN = (v: string): boolean => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(v);
+const VALUE_RULES: Record<string, (v: string) => boolean> = {
+  "--workers": whole(1, 16), "--timeout-min": whole(1, 600), "--limit": whole(1, 100000),
+  "--max-frame-m": (v) => /^[0-9]{1,12}(\.[0-9]{1,12})?$/.test(v) && Number(v) > 0 && Number(v) <= 100000,
+  "--shards": (v) => /^[0-9][0-9,\-\/]{0,63}$/.test(v),
+  "--id-col": COLUMN, "--key-col": COLUMN, "--class-col": COLUMN, "--shard-col": COLUMN,
+  "--stages": (v) => { const n = v.split(","); return n.every((x) => STAGES.has(x)) && new Set(n).size === n.length; },
+};
+
+/** The first driver value that breaks its rule, as the sentence; null when all are fine. */
+function badValue(driver: Map<string, string | true>): string | null {
+  for (const [flag, rule] of Object.entries(VALUE_RULES)) {
+    const v = driver.get(flag);
+    if (typeof v === "string" && !rule(v)) return BAD_VALUE(flag);
+  }
+  return null;
+}
+
+interface ParsedLaunch {
+  driver: Map<string, string | true>;
+  tail: Map<string, string | true>;
+}
+
+function parseLaunchArgv(argv: string[]): ParsedLaunch | string {
+  const cut = argv.indexOf("--");
+  const driverTokens = cut < 0 ? argv : argv.slice(0, cut);
+  const specific = specificFlag(driverTokens);
+  if (specific) return specific;
+  const driver = walk(driverTokens, DRIVER_VALUE, DRIVER_BOOL);
+  if ("blocked" in driver) return driver.blocked;
+  const bad = badValue(driver.values);
+  if (bad) return bad;
+  const tail = walk(cut < 0 ? [] : argv.slice(cut + 1), TAIL_VALUE, TAIL_BOOL);
+  return "blocked" in tail ? tail.blocked : { driver: driver.values, tail: tail.values };
+}
+
+function checkAbsolute(l: LaunchRecord): string | null {
+  if (!path.isAbsolute(l.python)) return RELATIVE("python");
+  if (!path.isAbsolute(l.script)) return RELATIVE("script");
+  return path.isAbsolute(l.cwd) ? null : RELATIVE("working folder");
+}
+
+function checkPython(l: LaunchRecord, f: ControlFacts): string | null {
+  if (path.resolve(l.python) !== path.resolve(f.allowedPython)) return "The recorded Python path is not the one the console allows.";
+  return f.exists(l.python) ? null : "The recorded Python is missing.";
+}
+
+function checkScript(l: LaunchRecord, f: ControlFacts): string | null {
+  const real = f.exists(l.script) ? f.realpath(l.script) : null;
+  const wanted = f.trainingRoots.map((r) => path.join(r, "segformer_green", "golfapi_pipeline", "golfapi", "batch_us.py"));
+  return real !== null && wanted.includes(real) ? null : "The recorded driver script is not batch_us.py inside the Training code folders.";
+}
+
+function checkOutRoot(v: string | true | undefined, f: ControlFacts): string | null {
+  if (typeof v !== "string" || !path.isAbsolute(v)) return typeof v === "string" ? RELATIVE("--out-root") : BAD_OUT_ROOT;
+  return f.realpath(v) === f.runDir ? null : BAD_OUT_ROOT;
+}
+
+function checkWorklistPath(v: string | true | undefined, f: ControlFacts): string | null {
+  if (typeof v !== "string") return WL_MISSING;
+  if (!path.isAbsolute(v)) return RELATIVE("--worklist");
+  const real = f.realpath(v);
+  if (real === null) return WL_MISSING;
+  return inside(real, [f.playbookRoot]) ? null : OUTSIDE_PLAYBOOK("--worklist");
+}
+
+function checkDbDir(v: string | true | undefined, f: ControlFacts): string | null {
+  if (v === undefined) return null;
+  if (typeof v !== "string" || !path.isAbsolute(v)) return typeof v === "string" ? RELATIVE("--db-dir") : "The course database folder is missing (--db-dir).";
+  const real = f.realpath(v);
+  if (real === null) return "The course database folder is missing (--db-dir).";
+  return inside(real, [f.playbookRoot]) ? null : OUTSIDE_PLAYBOOK("--db-dir");
+}
+
+function checkTailPaths(tail: Map<string, string | true>, f: ControlFacts): string | null {
+  for (const flag of [...MODEL_FLAGS, "--green-osm-index"]) {
+    const v = tail.get(flag);
+    if (v === undefined) continue;
+    if (typeof v !== "string" || !path.isAbsolute(v)) return RELATIVE(flag);
+    const real = f.realpath(v);
+    const roots = flag === "--green-osm-index" ? [f.playbookRoot] : f.trainingRoots;
+    if (real === null || !inside(real, roots)) {
+      return flag === "--green-osm-index" ? OUTSIDE_PLAYBOOK(flag) : `A recorded model path is outside the Training code folders (${flag}).`;
+    }
+  }
+  return null;
+}
+
+function checkEnv(l: LaunchRecord, f: ControlFacts): string | null {
+  if (l.env.CD_UPLOAD !== "none") return "This run did not have uploads switched off (CD_UPLOAD). Resume it from the terminal.";
+  for (const [n, v] of Object.entries(l.env)) {
+    if (n === "CD_UPLOAD" || n === "PATH" || AWS_NAMES.includes(n)) continue;
+    if (n === "CLOUD_SOURCES_NAIP_YEAR" && /^\d{4}$/.test(v)) continue;
+    return `The run used the setting ${shownName(n)}, which the console does not pass on. Resume it from the terminal.`;
+  }
+  const differs = AWS_NAMES.find((n) => (Object.hasOwn(l.env, n) ? l.env[n] : undefined) !== (f.serverEnv[n] || undefined));
+  return differs ? `The setting ${differs} differs between the run and the console.` : null;
+}
+
+function checkSecrets(l: LaunchRecord, f: ControlFacts): string | null {
+  for (const name of l.secretEnv) {
+    if (!KNOWN_SECRETS.includes(name)) return `The run used a secret setting the console does not know (${shownName(name)}).`;
+    if (!f.secretAvailable(name)) return `The setting ${name} is not available to the console.`;
+  }
+  return null;
+}
+
+function checkHash(run: RunFile, wl: string, f: ControlFacts): string | null {
+  const real = f.realpath(wl);
+  const sha = real === null ? null : f.worklistSha256(real);
+  if (sha === WORKLIST_TOO_LARGE) return "The work list file is too large to check (--worklist).";
+  if (sha === null) return WL_MISSING;
+  return run.worklist?.sha256 != null && run.worklist.sha256 === sha ? null : "The work list changed since this run started (--worklist).";
+}
+
+function checkPaths(l: LaunchRecord, p: ParsedLaunch, f: ControlFacts): string | null {
+  if (!f.exists(l.cwd) || f.realpath(l.cwd) === null) return "The recorded working folder is missing.";
+  return checkOutRoot(p.driver.get("--out-root"), f) ?? checkWorklistPath(p.driver.get("--worklist"), f) ?? checkDbDir(p.driver.get("--db-dir"), f)
+    ?? checkTailPaths(p.tail, f);
+}
+
+/** The first failing check as a fixed sentence, or null when the recorded start may be run again. */
+export function resumeBlocker(run: RunFile, facts: ControlFacts): string | null {
+  const l = run.launch;
+  if (l === null || run.controlVersion < 1) {
+    return "This run was started by older driver code that did not record its start command. Start it again from the terminal with the same folder name.";
+  }
+  if (l.argv.includes("<redacted>")) return "The recorded start command holds a hidden value, so the console cannot rebuild it. Start it again from the terminal.";
+  const early = checkAbsolute(l);
+  if (early) return early;
+  const parsed = parseLaunchArgv(l.argv);
+  if (typeof parsed === "string") return parsed;
+  const wl = parsed.driver.get("--worklist") as string;
+  return checkPython(l, facts) ?? checkScript(l, facts) ?? checkPaths(l, parsed, facts) ?? checkEnv(l, facts) ?? checkSecrets(l, facts)
+    ?? checkHash(run, wl, facts);
+}
+
+// ---- the command and its environment -----------------------------------------------------------
+
+export interface ResumeSpec {
+  command: string;
+  args: string[];
+  cwd: string;
+}
+
+/** The values the checks produced; the spawn uses these and never the recorded strings. */
+export interface CheckedPaths {
+  python: string;
+  script: string;
+  cwd: string;
+}
+
+/** The checked values for a launch that passed `resumeBlocker`; null when a real path cannot be found. */
+export function checkedPaths(l: LaunchRecord, f: ControlFacts): CheckedPaths | null {
+  const script = f.realpath(l.script);
+  const cwd = f.realpath(l.cwd);
+  return script === null || cwd === null ? null : { python: f.allowedPython, script, cwd };
+}
+
+/** The argument list to spawn (never a shell string). */
+export function buildResumeSpec(l: LaunchRecord, checked: CheckedPaths): ResumeSpec {
+  return { command: "/usr/bin/caffeinate", args: ["-i", checked.python, "-u", checked.script, ...l.argv], cwd: checked.cwd };
+}
+
+// Names cleared from the console's environment so the driver starts clean (PATH and AWS_* are kept: they are the console's own).
+const CLEAN_EXACT = new Set([
+  "GOLFAPI_DB_DIR", "GOLFAPI_MOCK", "GOLFAPI_MOCK_DIR", "REVIEW_ALT_YEARS", "LIDAR_INDEX_DIR", "OSM_BATCH_ROOT", "LAYERBUNDLE",
+  "PLAYBOOK_PRINT_CACHE", "PLAYBOOK_NAIP_SOURCE_CACHE", "PLAYBOOK_NAIP_SOURCE_CACHE_MAX_MB", "PLAYBOOK_NAIP_OFFLINE", "PLAYBOOK_LIDAR_OFFLINE",
+  "PLAYBOOK_ELEV_OFFLINE", "PLAYBOOK_ALLOW_CENTERLINE_FALLBACK", "PLAYBOOK_READ_STATS", "PLAYBOOK_NAIP_TRACE", "PLAYBOOK_STAGE",
+]);
+const LIST_PREFIXES = ["CD_", "CLOUD_SOURCES_"];
+const WEB_EXACT = new Set(["NODE_ENV", "NODE_OPTIONS", "PORT"]);
+const WEB_PREFIXES = ["NEXT_", "__NEXT", "BOOK_", "LOCAL_", "TURBOPACK"];
+
+const isCleared = (n: string): boolean =>
+  CLEAN_EXACT.has(n) || LIST_PREFIXES.some((p) => n.startsWith(p)) || WEB_EXACT.has(n) || WEB_PREFIXES.some((p) => n.startsWith(p))
+  || KNOWN_SECRETS.includes(n) || n === "PLAYBOOK_PUSH_ROOT";
+
+/** Secret-looking names are dropped from the console's environment, except AWS_* (the driver may need the owner's AWS credentials). */
+const looksSecret = (n: string): boolean => /SECRET|KEY|TOKEN|PASSWORD/i.test(n) && !n.startsWith("AWS_");
+
+/** A new environment for the resumed driver; `baseEnv` and `launch` are not changed. Only CD_UPLOAD=none and a 4-digit NAIP year come from the run. */
+export function childEnv(baseEnv: Record<string, string | undefined>, launch: LaunchRecord, secrets: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [n, v] of Object.entries(baseEnv)) if (v !== undefined && !isCleared(n) && !looksSecret(n)) out[n] = v;
+  out.CD_UPLOAD = "none";
+  const year = launch.env.CLOUD_SOURCES_NAIP_YEAR;
+  if (year !== undefined && /^\d{4}$/.test(year)) out.CLOUD_SOURCES_NAIP_YEAR = year;
+  for (const n of KNOWN_SECRETS) if (secrets[n]) out[n] = secrets[n];
+  return out;
+}
+
+// ---- the phase -----------------------------------------------------------------------------------
+
+export interface ControlStateInput {
+  hasRunFile: boolean;
+  alive: boolean;
+  controlVersion: number;
+  stopRequested: boolean;
+  endedReason: string | null;
+  endedAt: string | null;
+  blocker: string | null;
+  unfinished: number;
+}
+
+const OLD_DRIVER_STOP = "This run was started by older driver code. Stop it in its terminal with Ctrl-C.";
+const NO_RUN_FILE = "This run has no record of its start, so the console cannot start it again.";
+
+/** Work out the RunControl of a run from facts only. */
+export function controlState(i: ControlStateInput): RunControl {
+  if (!i.hasRunFile) {
+    return { phase: "unknown", canStop: false, stopBlocked: null, resumable: false, canResume: false, resumeBlocked: NO_RUN_FILE, unfinished: i.unfinished, endedAt: null };
+  }
+  const resumable = i.blocker === null;
+  const base = { resumable, resumeBlocked: i.blocker, unfinished: i.unfinished };
+  if (i.alive) {
+    return {
+      ...base, phase: i.stopRequested ? "stopping" : "running", canStop: i.controlVersion >= 1 && !i.stopRequested,
+      stopBlocked: i.controlVersion < 1 ? OLD_DRIVER_STOP : null, canResume: false, endedAt: null,
+    };
+  }
+  const finished = i.endedReason === "finished" || i.unfinished === 0;
+  return {
+    ...base, phase: finished ? "finished" : resumable ? "paused" : "stopped", canStop: false, stopBlocked: null,
+    canResume: resumable && i.unfinished > 0, endedAt: i.endedAt,
+  };
+}
+
+/** Courses a new start would run: pending, failed without a done mark, and left markers (stalled cards). */
+export function unfinishedCount(b: { pending: PendingItem[] | null; completed: CompletedItem[]; current: CurrentCard[] }): number {
+  return (b.pending?.length ?? 0) + b.completed.filter((c) => c.retryOnResume).length + b.current.filter((c) => c.stalled).length;
+}

@@ -2,8 +2,9 @@
 
 // usePolling — GET a same-origin JSON url now and then. Keeps the last good data when a poll fails,
 // never overlaps two requests, and pauses while the tab is hidden. intervalMs null = fetch once.
+// refetch() fetches again at once.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 export interface PollError {
   message: string;
@@ -33,7 +34,12 @@ function toPollError(e: unknown): PollError {
 
 export type Interval<T> = number | null | ((data: T | null) => number);
 
-export function usePolling<T>(url: string | null, interval: Interval<T>): { data: T | null; error: PollError | null } {
+export function usePolling<T>(
+  url: string | null,
+  interval: Interval<T>
+): { data: T | null; error: PollError | null; refetch: () => void } {
+  const [nonce, setNonce] = useState(0);
+  const refetch = useCallback(() => setNonce((n) => n + 1), []);
   const [state, setState] = useState<PollState<T>>({ url: null, data: null, error: null });
   const current = state.url === url;
   const data = current ? state.data : null;
@@ -81,7 +87,7 @@ export function usePolling<T>(url: string | null, interval: Interval<T>): { data
       stop();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [url, intervalMs]);
+  }, [url, intervalMs, nonce]);
 
-  return { data, error: current ? state.error : null };
+  return { data, error: current ? state.error : null, refetch };
 }

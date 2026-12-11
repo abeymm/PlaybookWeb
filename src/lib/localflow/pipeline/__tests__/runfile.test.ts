@@ -44,3 +44,34 @@ describe("parseMarker", () => {
     for (const v of [null, [], {}, { key: K1 }, { key: K1, started: 5 }]) expect(parseMarker(v)).toBeNull();
   });
 });
+
+describe("parseRunFile control, launch and ended blocks", () => {
+  const launch = { python: "/p/python", script: "/t/golfapi/batch_us.py", cwd: "/t", argv: ["--out-root", "/o", "--", "--x"], env: { CD_A: "1" }, secretEnv: ["PLAYBOOK_ID_SECRET"] };
+  const base = { startedAt: "t", toRun: [] };
+  it("old run files get version 0, no launch, no ended", () => {
+    const r = parseRunFile(base);
+    expect(r).toMatchObject({ controlVersion: 0, launch: null, ended: null });
+  });
+  it("reads a good set of blocks", () => {
+    const r = parseRunFile({ ...base, control: { version: 1 }, launch, ended: { at: "2026-12-10T00:00:00Z", reason: "stopped", counts: { ok: 1 } } });
+    expect(r?.controlVersion).toBe(1);
+    expect(r?.launch).toEqual(launch);
+    expect(r?.ended).toEqual({ at: "2026-12-10T00:00:00Z", reason: "stopped" });
+  });
+  it("control.version must be an integer, else 0", () => {
+    for (const v of [1.5, "1", null, -1, {}]) expect(parseRunFile({ ...base, control: { version: v } })?.controlVersion).toBe(0);
+    expect(parseRunFile({ ...base, control: "x" })?.controlVersion).toBe(0);
+  });
+  it("any wrong launch shape makes launch null", () => {
+    const bad: Record<string, unknown>[] = [
+      { ...launch, python: "" }, { ...launch, script: 5 }, { ...launch, cwd: "" }, { ...launch, argv: "x" }, { ...launch, argv: ["a", 1] },
+      { ...launch, env: [] }, { ...launch, env: { A: 1 } }, { ...launch, secretEnv: [1] }, { ...launch, secretEnv: "x" },
+      { python: "/p", script: "/s", cwd: "/c" },
+    ];
+    for (const l of bad) expect(parseRunFile({ ...base, launch: l })?.launch).toBeNull();
+    expect(parseRunFile({ ...base, launch: "x" })?.launch).toBeNull();
+  });
+  it("ended needs at and reason strings", () => {
+    for (const e of [{ at: "t" }, { reason: "finished" }, { at: 1, reason: "x" }, "x", null]) expect(parseRunFile({ ...base, ended: e })?.ended).toBeNull();
+  });
+});

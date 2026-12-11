@@ -1,5 +1,5 @@
 // server.ts — SERVER-ONLY fs/process access for the pipeline console (never import from a client component).
-// Everything here is READ ONLY. Only the MAIN pass is read (state/run.json, state/ledger.jsonl, state/running/);
+// Everything here is READ ONLY (the one write path, Stop and Resume, is in controlServer.ts). Only the MAIN pass is read (state/run.json, state/ledger.jsonl, state/running/);
 // reprocess passes (run-reprocess-*.json and their ledgers) are ignored in this version.
 // Vendor ids (ledger `golfapiId`, timing `golfapiLongId`, work list `golfapi_id`) are held in memory only to hide them
 // in log text; no function here returns one.
@@ -20,6 +20,7 @@ import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
 import { holeProgress } from "./holes";
+import { blockerFor, controlFor, resetControlCaches, type ControlDeps } from "./controlFacts";
 import type { BoardResponse, BoardRun, CourseDetailResponse, HoleResponse, LogResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
 
@@ -27,13 +28,13 @@ export type Failure = { ok: false; status: number; error: string };
 const fail = (status: number, error: string): Failure => ({ ok: false, status, error });
 
 /** Injection points for tests; the defaults are the real host, process table, clock and environment. */
-export interface ServerOpts {
+export interface ServerOpts extends ControlDeps {
   hostname?: string;
   isAlive?: (pid: number) => boolean;
   now?: () => number;
   env?: Record<string, string | undefined>;
 }
-interface Ctx {
+export interface Ctx {
   hostname: string;
   isAlive: (pid: number) => boolean;
   now: () => number;
@@ -50,7 +51,7 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-const ctxOf = (o: ServerOpts = {}): Ctx => ({
+export const ctxOf = (o: ServerOpts = {}): Ctx => ({
   hostname: o.hostname ?? os.hostname(), isAlive: o.isAlive ?? pidAlive, now: o.now ?? Date.now, env: o.env ?? process.env,
 });
 
@@ -68,6 +69,7 @@ export function resetPipelineCaches(): void {
   ledgerCache.clear();
   worklistCache.clear();
   nameCache.clear();
+  resetControlCaches();
 }
 
 // ---- small fs helpers -------------------------------------------------------------------------
@@ -107,7 +109,7 @@ function isRunFolder(dir: string): boolean {
   return isRealFile(path.join(dir, "state", "run.json")) || isRealFile(path.join(dir, "state", "ledger.jsonl"));
 }
 
-function driverAlive(run: RunFile | null, c: Ctx): boolean {
+export function driverAlive(run: RunFile | null, c: Ctx): boolean {
   return run !== null && run.host === c.hostname && run.pid !== null && Number.isInteger(run.pid) && run.pid > 0 && c.isAlive(run.pid);
 }
 
@@ -264,8 +266,13 @@ const knownIds = (ledger: ParsedLedger, wl: Map<string, WorklistEntry>): string[
   ...ledger.vendorIds.values(), ...[...wl.values()].flatMap((e) => (e.vendorId ? [e.vendorId] : [])),
 ];
 
-function readRun(root: string, id: string): RunFile | null {
+export function readRun(root: string, id: string): RunFile | null {
   return parseRunFile(readJsonFile(runFilePath(root, id)));
+}
+
+/** Every vendor id known for a run (ledger and work list), to hide in text. In memory only. */
+export function vendorIdsFor(root: string, id: string): string[] {
+  return knownIds(readLedger(ledgerPath(root, id)), loadWorklist(root, readRun(root, id)).map);
 }
 
 /** The board of one listed run (main pass only). 404 for an id `listRuns` did not return. */
@@ -283,7 +290,9 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
   return {
     ok: true,
     board: {
-      run: boardRun(root, id, run, live, wl.changed, c), counts: b.counts, eta: b.eta, pending: b.pending?.map((x) => ({ ...x, lastPriorFailureClass: hide(x.lastPriorFailureClass) })) ?? null, current: b.current,
+      run: boardRun(root, id, run, live, wl.changed, c),
+      control: controlFor(root, id, run, live, b, opts ?? {}, c.env, c.now()),
+      counts: b.counts, eta: b.eta, pending: b.pending?.map((x) => ({ ...x, lastPriorFailureClass: hide(x.lastPriorFailureClass) })) ?? null, current: b.current,
       completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), generatedAt: new Date(c.now()).toISOString(),
     },
   };
@@ -409,6 +418,7 @@ export function loadCourseDetail(root: string, id: string, key: string, opts?: S
     runId: id, live, run, key, name: timing?.name ?? null, state: wl.get(key)?.state ?? null, marker: markers.find((m) => m.key === key) ?? null,
     driverAlive: live, rows: ledger.rows, timing, holeFiles: listHoles(root, id, key), qc, hasLog: logFile !== null && isRealFile(logFile),
     now: c.now(), redact: hideOwn,
+    resumable: run !== null && blockerFor(root, id, run, opts ?? {}, c.env, c.now()) === null,
   });
   return { ok: true, course };
 }

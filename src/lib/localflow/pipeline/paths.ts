@@ -3,7 +3,7 @@
 //   <root>/<id>/state/run.json | ledger.jsonl | running/<key>.json     (id = 1 or 2 folder names)
 //   <root>/<id>/logs/<key>.attempt<N>.log
 //   <root>/<id>/runs/<key>/timing.json | qc.json | holes/NN.json   (NN = two digits, hole 1..99)
-// Everything here is read only. The browser never sends a folder path, only an id the server listed.
+// Path building only (the server decides what is read or written). The browser never sends a folder path, only an id the server listed.
 
 import path from "node:path";
 import { isValidCourseKey } from "@/lib/localflow/config";

@@ -49,7 +49,7 @@ export default function RunPicker({
       </label>
       {run && (
         <>
-          {statusChip(run)}
+          {!run.hasRunFile && statusChip(run)}
           <Fact label="Started" value={localTime(run.startedAt)} />
           <Fact label="Workers" value={run.workers === null ? "–" : String(run.workers)} />
           <Fact label="Commit" value={run.gitCommit ?? "–"} />

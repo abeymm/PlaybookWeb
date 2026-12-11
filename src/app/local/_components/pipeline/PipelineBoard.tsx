@@ -1,16 +1,18 @@
 "use client";
 
-// PipelineBoard — /local/pipeline: a read-only run board. Runs list every 5 s; the board every 2 s while
+// PipelineBoard — /local/pipeline: a run board with Stop and Resume. Runs list every 5 s; the board every 2 s while
 // a run is live (else 10 s). Both keep the last good data when a poll fails.
 
+import { useCallback, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { EmptyState } from "@/app/admin/_components/states";
-import { pickDefaultRun, pollMs } from "@/lib/localflow/pipeline/format";
-import type { BoardResponse, RunsResponse } from "@/lib/localflow/pipeline/types";
+import { fastUntilFor, pickDefaultRun, pollMs, RESUME_FAST_MS } from "@/lib/localflow/pipeline/format";
+import type { BoardResponse, ControlAction, RunsResponse } from "@/lib/localflow/pipeline/types";
 import CompletedLane from "./CompletedLane";
 import CounterStrip from "./CounterStrip";
 import CurrentLane from "./CurrentLane";
 import PendingLane from "./PendingLane";
+import RunControlBar from "./RunControlBar";
 import RunPicker from "./RunPicker";
 import { type PollError, usePolling } from "./usePolling";
 
@@ -32,7 +34,7 @@ function Lanes({ board }: { board: BoardResponse }) {
       <div className="order-3 min-w-0 xl:order-1"><PendingLane items={board.pending} /></div>
       <div className="order-1 min-w-0 xl:order-2"><CurrentLane cards={board.current} runId={board.run.id} pollStamp={board.generatedAt} /></div>
       <div className="order-2 min-w-0 xl:order-3">
-        <CompletedLane items={board.completed} runId={board.run.id} linkable={board.run.reviewLinkable} />
+        <CompletedLane items={board.completed} runId={board.run.id} linkable={board.run.reviewLinkable} resumable={board.control.resumable} />
       </div>
     </div>
   );
@@ -45,9 +47,24 @@ export default function PipelineBoard() {
   const runs = runsPoll.data?.runs ?? null;
   const selected = runs ? pickDefaultRun(runs, params.get("run")) : null;
   const boardUrl = selected ? `/local/api/pipeline/board?run=${encodeURIComponent(selected)}` : null;
-  const boardPoll = usePolling<BoardResponse>(boardUrl, pollMs);
+  const fastUntil = useRef<{ run: string; until: number } | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedRef.current = selected;
+  });
+  const boardInterval = useCallback(
+    (b: BoardResponse | null) => pollMs(b, fastUntilFor(fastUntil.current, selected), Date.now()),
+    [selected]
+  );
+  const boardPoll = usePolling<BoardResponse>(boardUrl, boardInterval);
   const board = boardPoll.data;
   const staleError = runsPoll.error ?? boardPoll.error;
+
+  const onControlDone = (action: ControlAction, runId: string) => {
+    if (runId !== selectedRef.current) return; // a late answer for another run
+    if (action === "resume") fastUntil.current = { run: runId, until: Date.now() + RESUME_FAST_MS };
+    boardPoll.refetch();
+  };
 
   const select = (id: string) => router.replace(`/local/pipeline?run=${encodeURIComponent(id)}`);
 
@@ -65,6 +82,7 @@ export default function PipelineBoard() {
       {runs && runs.length > 0 && (
         <>
           <RunPicker runs={runs} selected={selected} run={board?.run ?? null} onSelect={select} />
+          {board && <RunControlBar key={board.run.id} runId={board.run.id} control={board.control} current={board.current} onDone={onControlDone} />}
           {staleError && runs && (
             <p className="text-xs text-muted-foreground">last update failed: {staleError.message}</p>
           )}

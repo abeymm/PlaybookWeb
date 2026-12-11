@@ -31,6 +31,26 @@ export function gate(req: Request): NextResponse | null {
   return null;
 }
 
+/** gate() for a handler that changes something: POST only, an Origin that is present and equals Host, a JSON body type. */
+export function writeGate(req: Request): NextResponse | null {
+  const blocked = gate(req);
+  if (blocked) return blocked;
+  if (req.method !== "POST") return NextResponse.json({ error: "POST only" }, { status: 405 });
+  const origin = req.headers.get("origin");
+  const host = req.headers.get("host");
+  let sameOrigin = false;
+  try {
+    sameOrigin = origin !== null && host !== null && new URL(origin).host.toLowerCase() === host.toLowerCase();
+  } catch {
+    sameOrigin = false;
+  }
+  if (!sameOrigin) return NextResponse.json({ error: "a same-origin request is required" }, { status: 403 });
+  if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
+    return NextResponse.json({ error: "content type must be application/json" }, { status: 415 });
+  }
+  return null;
+}
+
 export function badKey(key: string): NextResponse | null {
   if (!isValidCourseKey(key)) {
     return NextResponse.json({ error: `invalid course key '${key}'` }, { status: 400 });

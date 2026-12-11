@@ -73,6 +73,8 @@ export interface PendingItem {
   priorAttempts: number;
   lastPriorStatus: string | null;
   lastPriorFailureClass: string | null;
+  /** The last earlier attempt was cut off by a stop (status "failed", failure class "interrupted"). */
+  lastPriorInterrupted: boolean;
 }
 
 export interface CompletedItem {
@@ -92,6 +94,9 @@ export interface CompletedItem {
   mayRetry: boolean;
   /** Failed and the driver is not alive: a resumed batch runs it again (it has no done mark). */
   retryOnResume: boolean;
+  /** Cut off by a stop: status "failed" with failure class "interrupted". Not an error of the course. The page
+   *  shows "Paused" or "Stopped" (see RunControl.resumable) in place of "failed"; `status` keeps the raw value. */
+  interrupted: boolean;
 }
 
 export interface BoardCounts {
@@ -100,7 +105,10 @@ export interface BoardCounts {
   pending: number | null;
   current: number;
   ok: number;
+  /** Failed for a reason of its own. Cut-off courses are counted in `interrupted`, not here. */
   failed: number;
+  /** Completed courses whose newest row was cut off by a stop. */
+  interrupted: number;
   skipped: number;
   /** Completed courses whose status is none of ok, failed, skipped. */
   other: number;
@@ -130,8 +138,61 @@ export interface BoardRun {
   reviewLinkable: boolean;
 }
 
+/** What a run is doing now, worked out on the server from files only (the page never decides).
+ *  running: the driver is alive. stopping: alive and a stop request file is waiting (it ends within about 40 s).
+ *  paused: not alive, courses are left, and the console can start it again. stopped: not alive, courses are left,
+ *  and the console cannot start it again (`resumeBlocked` says why). finished: not alive and either the driver
+ *  recorded a normal end or nothing is left. unknown: no run file. */
+export type RunPhase = "running" | "stopping" | "paused" | "stopped" | "finished" | "unknown";
+
+export interface RunControl {
+  phase: RunPhase;
+  /** Alive, started by driver code that reads stop requests, and no stop request is waiting. */
+  canStop: boolean;
+  /** Why Stop is not offered for a live run (older driver code), in words for the screen; else null. */
+  stopBlocked: string | null;
+  /** The recorded start command passes every check, whether or not the run is alive now. Course labels use this:
+   *  a cut-off course reads "Paused" when true and "Stopped" when false. */
+  resumable: boolean;
+  /** resumable, not alive, and `unfinished` > 0: the Resume button is offered. */
+  canResume: boolean;
+  /** Why the run cannot be started again from the console, in words for the screen, naming the setting and never a
+   *  value (no path, no id, no secret); null when `resumable`. Shown as the warning before a stop. */
+  resumeBlocked: string | null;
+  /** Courses a new start would run: pending, failed without a done mark (cut-off ones included), left markers. */
+  unfinished: number;
+  /** When the driver recorded its end, ISO 8601; null while alive, after a crash, or for older driver code. */
+  endedAt: string | null;
+}
+
+export type ControlAction = "stop" | "resume";
+
+/** Body of POST /local/api/pipeline/control. */
+export interface ControlRequest {
+  run: RunId;
+  action: ControlAction;
+}
+
+export interface ControlResponse {
+  ok: true;
+  action: ControlAction;
+  /** The phase right after the action ("stopping" after a stop; "running" or "paused" after a resume that is
+   *  still starting). */
+  phase: RunPhase;
+  /** A short line for the screen, e.g. "Starting. The board updates in a few seconds."; null when none. */
+  note: string | null;
+}
+
+/** A refused or failed control action (HTTP 400, 404, 409 or 500). */
+export interface ControlError extends ApiError {
+  /** For a driver that ended right after a start: the end of its start log with ids and the secret hidden;
+   *  null otherwise or when withheld. */
+  detail: string | null;
+}
+
 export interface BoardResponse {
   run: BoardRun;
+  control: RunControl;
   counts: BoardCounts;
   eta: BoardEta;
   /** null: unknown, because the run has no run file (made with older driver code). */
@@ -193,6 +254,8 @@ export interface AttemptRow {
   failureClass: string | null;
   /** True when the row was written by the run's latest start. */
   thisStart: boolean;
+  /** Cut off by a stop (status "failed", failure class "interrupted"). */
+  interrupted: boolean;
 }
 
 export interface QcFindingRow {
@@ -216,7 +279,8 @@ export interface CourseQc {
 
 /** Everything the course drill-down page shows, for a course in any state. Picked fields only; no vendor id. */
 export interface CourseDetailResponse {
-  run: { id: RunId; live: boolean; hasRunFile: boolean };
+  /** `resumable` is RunControl.resumable of the run: the header reads "Paused" or "Stopped" for a cut-off course. */
+  run: { id: RunId; live: boolean; hasRunFile: boolean; resumable: boolean };
   key: string;
   name: string | null;
   state: string | null;

@@ -32,6 +32,9 @@ export interface Board {
   eta: BoardEta;
 }
 
+/** True for a row cut off by a stop: status "failed" with failure class "interrupted". */
+export const isInterrupted = (status: string, failureClass: string | null): boolean => status === "failed" && failureClass === "interrupted";
+
 const ms = (t: string | null): number => (t === null ? Number.NaN : Date.parse(t));
 
 function groupRows(rows: LedgerRow[]): Map<string, LedgerRow[]> {
@@ -69,6 +72,7 @@ function pendingItem(key: string, position: number, prior: LedgerRow[], input: B
   return {
     key, name: f.name, state: f.state, position, priorAttempts: prior.filter((r) => r.attempt >= 1).length,
     lastPriorStatus: last?.status ?? null, lastPriorFailureClass: last?.failureClass ?? null,
+    lastPriorInterrupted: last !== undefined && isInterrupted(last.status, last.failureClass),
   };
 }
 
@@ -80,7 +84,7 @@ function completedFromRow(row: LedgerRow, input: BoardInput, inToRun: boolean): 
     key: row.key, name: f.name, state: f.state, status: row.status, failureClass: row.failureClass, attempt: row.attempt,
     endedAt: row.ended, seconds: row.seconds, thisStart,
     mayRetry: failed && input.driverAlive && inToRun && thisStart,
-    retryOnResume: failed && !input.driverAlive,
+    retryOnResume: failed && !input.driverAlive, interrupted: isInterrupted(row.status, row.failureClass),
   };
 }
 
@@ -88,7 +92,7 @@ function skippedItem(key: string, reason: string | null, input: BoardInput): Com
   const f = input.facts(key);
   return {
     key, name: f.name, state: f.state, status: "skipped", failureClass: reason, attempt: 0, endedAt: null, seconds: null,
-    thisStart: true, mayRetry: false, retryOnResume: false,
+    thisStart: true, mayRetry: false, retryOnResume: false, interrupted: false,
   };
 }
 
@@ -97,10 +101,11 @@ function sortCompleted(items: CompletedItem[]): CompletedItem[] {
   return items.map((c, i) => ({ c, i })).sort((a, b) => t(b.c) - t(a.c) || a.i - b.i).map((x) => x.c);
 }
 
-function countCompleted(items: CompletedItem[]): Pick<BoardCounts, "ok" | "failed" | "skipped" | "other"> {
-  const n = { ok: 0, failed: 0, skipped: 0, other: 0 };
+function countCompleted(items: CompletedItem[]): Pick<BoardCounts, "ok" | "failed" | "interrupted" | "skipped" | "other"> {
+  const n = { ok: 0, failed: 0, interrupted: 0, skipped: 0, other: 0 };
   for (const c of items) {
     if (c.status === "ok") n.ok++;
+    else if (c.interrupted) n.interrupted++;
     else if (c.status === "failed") n.failed++;
     else if (c.status === "skipped") n.skipped++;
     else n.other++;

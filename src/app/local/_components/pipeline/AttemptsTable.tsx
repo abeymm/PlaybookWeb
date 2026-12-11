@@ -1,6 +1,6 @@
 // AttemptsTable — the ledger rows of one course, newest first. Scrolls sideways inside its own box.
 
-import { formatDuration, localTime } from "@/lib/localflow/pipeline/format";
+import { attemptStatusView, formatDuration, localTime } from "@/lib/localflow/pipeline/format";
 import type { AttemptRow } from "@/lib/localflow/pipeline/types";
 
 const HEADS = ["Attempt", "Started", "Ended", "Duration", "Status", "Failure class"];
@@ -27,7 +27,7 @@ export default function AttemptsTable({ attempts }: { attempts: AttemptRow[] }) 
                   <td className="px-2 py-1">{localTime(a.startedAt)}</td>
                   <td className="px-2 py-1">{localTime(a.endedAt)}</td>
                   <td className="px-2 py-1 tabular-nums">{formatDuration(a.seconds)}</td>
-                  <td className="px-2 py-1">{a.status}</td>
+                  <td className={a.interrupted ? "px-2 py-1 text-muted-foreground" : "px-2 py-1"}>{attemptStatusView(a).text}</td>
                   <td className="px-2 py-1">{a.failureClass ?? "–"}</td>
                 </tr>
               ))}

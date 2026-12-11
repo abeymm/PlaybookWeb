@@ -2,19 +2,20 @@
 
 import Link from "next/link";
 import { Chip } from "@/app/admin/_components/ui";
-import { completedBucket, shortKey } from "@/lib/localflow/pipeline/format";
+import { attemptLabel, completedBucket, shortKey } from "@/lib/localflow/pipeline/format";
 import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
 import { STATUS_CLASS } from "./CompletedLane";
 import Elapsed from "./Elapsed";
 
 function statusLabel(d: CourseDetailResponse): string {
   if (d.lane === "current") return "running";
-  if (d.lane === "completed") return d.attempts[0]?.status ?? "completed";
+  if (d.lane === "completed") return d.attempts[0] ? attemptLabel(d.attempts[0], d.run.resumable) : "completed";
   return d.lane;
 }
 
 function statusClass(d: CourseDetailResponse): string {
   if (d.lane === "current") return "border-sky-500 bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300";
+  if (d.lane === "completed" && d.attempts[0]?.interrupted) return STATUS_CLASS[statusLabel(d).toLowerCase()];
   if (d.lane === "completed") return STATUS_CLASS[completedBucket(statusLabel(d))];
   return "border-border text-muted-foreground";
 }

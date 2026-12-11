@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { BoardResponse, CompletedItem, QcFindingRow, RunListItem } from "../types";
 import {
+  attemptStatusView,
+  effectiveFilter,
+  fastUntilFor,
+  pendingChip,
+  resumeLocked,
+  attemptLabel,
   completedBucket,
+  completedLabel,
+  controlFailure,
+  courseProgressText,
+  pendingPriorNote,
+  phaseLabel,
+  resumeButtonLabel,
+  RESUME_FAST_MS,
   coursePollMs,
   courseHref,
   groupQcFindings,
@@ -41,6 +54,7 @@ const done = (status: string): CompletedItem => ({
   thisStart: true,
   mayRetry: false,
   retryOnResume: false,
+  interrupted: false,
 });
 
 describe("formatDuration", () => {
@@ -121,7 +135,7 @@ describe("completed filter", () => {
     expect(completedBucket("weird")).toBe("other");
   });
   it("counts and filters", () => {
-    expect(completedCounts(items)).toEqual({ all: 5, ok: 2, failed: 1, skipped: 1, other: 1 });
+    expect(completedCounts(items)).toEqual({ all: 5, ok: 2, failed: 1, interrupted: 0, skipped: 1, other: 1 });
     expect(filterCompleted(items, "all")).toHaveLength(5);
     expect(filterCompleted(items, "ok")).toHaveLength(2);
     expect(filterCompleted(items, "other")[0].status).toBe("weird");
@@ -240,5 +254,113 @@ describe("coursePollMs", () => {
     expect(coursePollMs({ run: { live: true }, lane: "completed" })).toBe(10000);
     expect(coursePollMs({ run: { live: false }, lane: "current" })).toBe(10000);
     expect(coursePollMs(null)).toBe(10000);
+  });
+});
+
+describe("interrupted rows", () => {
+  const cut = { ...done("failed"), failureClass: "interrupted", interrupted: true };
+  it("buckets an interrupted row apart from failed", () => {
+    expect(completedBucket("failed", true)).toBe("interrupted");
+    expect(completedBucket("failed", false)).toBe("failed");
+    expect(completedBucket("failed")).toBe("failed");
+  });
+  it("counts and filters interrupted rows, never as failed", () => {
+    const items = [done("ok"), done("failed"), cut, cut];
+    expect(completedCounts(items)).toEqual({ all: 4, ok: 1, failed: 1, interrupted: 2, skipped: 0, other: 0 });
+    expect(filterCompleted(items, "failed")).toHaveLength(1);
+    expect(filterCompleted(items, "interrupted")).toHaveLength(2);
+  });
+  it("labels Paused or Stopped, else the raw status", () => {
+    expect(completedLabel(cut, true)).toBe("Paused");
+    expect(completedLabel(cut, false)).toBe("Stopped");
+    expect(completedLabel(done("failed"), true)).toBe("failed");
+    expect(completedLabel(done("weird"), false)).toBe("weird");
+  });
+  it("labels attempt rows the same way", () => {
+    expect(attemptLabel({ status: "failed", interrupted: true }, true)).toBe("Paused");
+    expect(attemptLabel({ status: "failed", interrupted: true }, false)).toBe("Stopped");
+    expect(attemptLabel({ status: "ok", interrupted: false }, true)).toBe("ok");
+  });
+});
+
+describe("run phase helpers", () => {
+  it("phaseLabel", () => {
+    expect(phaseLabel("running")).toBe("Running");
+    expect(phaseLabel("stopping")).toBe("Stopping");
+    expect(phaseLabel("paused")).toBe("Paused");
+    expect(phaseLabel("stopped")).toBe("Stopped");
+    expect(phaseLabel("finished")).toBe("Finished");
+    expect(phaseLabel("unknown")).toBe("");
+    expect(phaseLabel("something else" as never)).toBe("");
+  });
+  it("resumeButtonLabel", () => {
+    expect(resumeButtonLabel({ phase: "paused", canResume: true, unfinished: 7 })).toBe("Resume (7 left)");
+    expect(resumeButtonLabel({ phase: "finished", canResume: true, unfinished: 3 })).toBe("Retry 3 unfinished");
+  });
+  it("pendingPriorNote", () => {
+    expect(pendingPriorNote({ lastPriorInterrupted: true, lastPriorFailureClass: "interrupted" })).toBe(
+      "Stopped earlier. Continues from its finished holes."
+    );
+    expect(pendingPriorNote({ lastPriorInterrupted: false, lastPriorFailureClass: "timeout" })).toBe("Last failure: timeout");
+    expect(pendingPriorNote({ lastPriorInterrupted: false, lastPriorFailureClass: null })).toBe("No failure class recorded");
+  });
+  it("courseProgressText counts holes done or kept of expected", () => {
+    const card = { name: "Pines", key: "abcdef123456", holes: { expected: 18, done: [1, 2], kept: [2, 3] } };
+    expect(courseProgressText(card)).toBe("Pines: 3 of 18 holes");
+    expect(courseProgressText({ ...card, name: null, holes: { expected: null, done: [], kept: [] } })).toBe("abcdef12: 0 holes");
+  });
+});
+
+describe("pollMs with control", () => {
+  const b = (live: boolean, phase: string) => ({ run: { live }, current: [], control: { phase } }) as never;
+  it("is fast while stopping", () => {
+    expect(pollMs(b(false, "stopping"))).toBe(2000);
+  });
+  it("is fast until the fast window ends, then slow", () => {
+    expect(pollMs(b(false, "paused"), 5000, 4000)).toBe(2000);
+    expect(pollMs(b(false, "paused"), 5000, 5000)).toBe(10000);
+    expect(pollMs(null, 5000, 4000)).toBe(2000);
+    expect(RESUME_FAST_MS).toBe(30000);
+  });
+});
+
+describe("controlFailure", () => {
+  it("reads the error and detail", () => {
+    expect(controlFailure(409, { error: "Not now.", detail: "tail" })).toEqual({ error: "Not now.", detail: "tail" });
+    expect(controlFailure(409, { error: "Not now.", detail: null })).toEqual({ error: "Not now.", detail: null });
+  });
+  it("falls back to the status for a body without an error sentence", () => {
+    expect(controlFailure(500, null)).toEqual({ error: "HTTP 500", detail: null });
+    expect(controlFailure(500, { error: 5 })).toEqual({ error: "HTTP 500", detail: null });
+  });
+});
+
+describe("review fixes", () => {
+  it("pendingChip: amber continues for an interrupted item, red failed-before otherwise", () => {
+    const a = pendingChip({ priorAttempts: 2, lastPriorInterrupted: true, lastPriorFailureClass: "interrupted" });
+    expect(a).toEqual({ text: "continues", tone: "amber", title: "Stopped earlier. Continues from its finished holes." });
+    const r = pendingChip({ priorAttempts: 2, lastPriorInterrupted: false, lastPriorFailureClass: "timeout" });
+    expect(r).toEqual({ text: "failed before ×2", tone: "red", title: "Last failure: timeout" });
+    expect(pendingChip({ priorAttempts: 0, lastPriorInterrupted: false, lastPriorFailureClass: null })).toBeNull();
+  });
+  it("attemptStatusView: interrupted rows never read failed", () => {
+    expect(attemptStatusView({ status: "failed", interrupted: true })).toEqual({ text: "cut off by a stop", muted: true });
+    expect(attemptStatusView({ status: "failed", interrupted: false })).toEqual({ text: "failed", muted: false });
+  });
+  it("resumeLocked: locked in the window until the phase is running", () => {
+    expect(resumeLocked(true, "paused")).toBe(true);
+    expect(resumeLocked(true, "running")).toBe(false);
+    expect(resumeLocked(false, "paused")).toBe(false);
+  });
+  it("effectiveFilter falls back to all when the interrupted count is 0", () => {
+    const c = { all: 3, ok: 3, failed: 0, interrupted: 0, skipped: 0, other: 0 };
+    expect(effectiveFilter("interrupted", c)).toBe("all");
+    expect(effectiveFilter("interrupted", { ...c, interrupted: 1 })).toBe("interrupted");
+    expect(effectiveFilter("ok", c)).toBe("ok");
+  });
+  it("fastUntilFor only applies to the run it was set for", () => {
+    expect(fastUntilFor({ run: "a", until: 9 }, "a")).toBe(9);
+    expect(fastUntilFor({ run: "a", until: 9 }, "b")).toBe(0);
+    expect(fastUntilFor(null, "a")).toBe(0);
   });
 });

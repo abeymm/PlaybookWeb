@@ -1,0 +1,79 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import * as route from "../pipeline/control/route";
+import { resetPipelineCaches } from "@/lib/localflow/pipeline/server";
+import { K1, makeRun, tempRoot, runFileJson } from "@/lib/localflow/pipeline/__tests__/helpers";
+
+const { POST } = route;
+const U = "http://localhost:3000/local/api/pipeline/control";
+const H = { host: "localhost:3000", origin: "http://localhost:3000", "content-type": "application/json" };
+const post = (body: unknown, headers: Record<string, string> = H, length?: number): Request => {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  return new Request(U, { method: "POST", headers: { ...headers, "content-length": String(length ?? Buffer.byteLength(text)) }, body: text });
+};
+
+afterEach(() => vi.unstubAllEnvs());
+
+describe("the control route", () => {
+  let root: string;
+  beforeEach(() => {
+    resetPipelineCaches();
+    vi.stubEnv("NODE_ENV", "development");
+    root = tempRoot();
+    vi.stubEnv("LOCAL_PIPELINE_RUNS_ROOT", root);
+    makeRun(root, "grp/live", { run: runFileJson({ host: os.hostname(), pid: process.pid, control: { version: 1 }, toRun: [K1] }) });
+    makeRun(root, "grp/old", { run: runFileJson({ host: "no-such-host", toRun: [K1] }) });
+  });
+
+  it("exports POST only", () => {
+    expect(Object.keys(route).filter((k) => ["GET", "PUT", "PATCH", "DELETE", "HEAD"].includes(k))).toEqual([]);
+  });
+  it("is behind the write gate", async () => {
+    expect((await POST(post({ run: "grp/old", action: "stop" }, { ...H, origin: "http://evil.example" }))).status).toBe(403);
+    const noOrigin = Object.fromEntries(Object.entries(H).filter(([k]) => k !== "origin"));
+    expect((await POST(post({ run: "grp/old", action: "stop" }, noOrigin))).status).toBe(403);
+    expect((await POST(post({ run: "grp/old", action: "stop" }, { ...H, "content-type": "text/plain" }))).status).toBe(415);
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await POST(post({ run: "grp/old", action: "stop" }))).status).toBe(404);
+  });
+  it("503 without the runs root", async () => {
+    vi.stubEnv("LOCAL_PIPELINE_RUNS_ROOT", "");
+    expect((await POST(post({ run: "grp/old", action: "stop" }))).status).toBe(503);
+  });
+  it("400 for a bad body", async () => {
+    for (const b of ["not json", "[]", "null", { run: "grp/old" }, { action: "stop" }, { run: "../x", action: "stop" }, { run: "grp/old", action: "kill" }, { run: 5, action: "stop" }]) {
+      expect((await POST(post(b))).status).toBe(400);
+    }
+  });
+  it("S6: content-length must be present and at most 1 KB, and the read is capped even when it lies", async () => {
+    const noLength = new Request(U, { method: "POST", headers: H, body: JSON.stringify({ run: "grp/old", action: "stop" }) });
+    expect((await POST(noLength)).status).toBe(400);
+    expect((await POST(post("x".repeat(2000)))).status).toBe(413);
+    const lying = post(JSON.stringify({ run: "grp/old", action: "stop", pad: "x".repeat(5000) }), H, 40);
+    expect((await POST(lying)).status).toBe(400);
+  });
+  it("404 for a run the server does not list", async () => {
+    expect((await POST(post({ run: "grp/none", action: "stop" }))).status).toBe(404);
+  });
+  it("stop on a live run writes the request and answers ControlResponse", async () => {
+    const res = await POST(post({ run: "grp/live", action: "stop", extra: "ignored" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, action: "stop", phase: "stopping" });
+    const file = path.join(root, "grp/live/state/control/stop.json");
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).by).toBe("console");
+  });
+  it("409 ControlError when stop is refused", async () => {
+    const res = await POST(post({ run: "grp/old", action: "stop" }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ detail: null, error: expect.any(String) });
+  });
+  it("409 with the blocker sentence when resume is refused (nothing is started)", async () => {
+    const res = await POST(post({ run: "grp/old", action: "resume" }));
+    expect(res.status).toBe(409);
+    const j = await res.json();
+    expect(j.error).toContain("older driver code");
+    expect(fs.existsSync(path.join(root, "grp/old/state/control"))).toBe(false);
+  });
+});

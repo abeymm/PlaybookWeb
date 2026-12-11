@@ -18,7 +18,7 @@ const marker = (over: Record<string, unknown> = {}) => ({ key: K1, attempt: 1, s
 function facts(over: Partial<CourseFacts> = {}): CourseFacts {
   return {
     runId: "grp/a", live: true, run: run(), key: K1, name: "Some Golf Links", state: "NV", marker: null, driverAlive: true,
-    rows: [], timing: null, holeFiles: [], qc: null, hasLog: false, now: NOW, redact: hide, ...over,
+    rows: [], timing: null, holeFiles: [], qc: null, hasLog: false, now: NOW, redact: hide, resumable: true, ...over,
   };
 }
 const ms = (t: string): number => Date.parse(t);
@@ -55,7 +55,7 @@ describe("buildCourseDetail lanes", () => {
   it("current: marker wins, runningSince and attempt from the marker", () => {
     const d = buildCourseDetail(facts({ marker: marker({ attempt: 2 }), rows: [row({ attempt: 1, status: "failed" })] }));
     expect(d).toMatchObject({ lane: "current", stalled: false, attempt: 2, runningSince: T1, key: K1, name: "Some Golf Links", state: "NV" });
-    expect(d.run).toEqual({ id: "grp/a", live: true, hasRunFile: true });
+    expect(d.run).toEqual({ id: "grp/a", live: true, hasRunFile: true, resumable: true });
     expect(d.generatedAt).toBe(new Date(NOW).toISOString());
   });
   it("stalled: marker present and driver not alive", () => {
@@ -248,5 +248,17 @@ describe("no vendor id in a detail built from fixtures that carry ids", () => {
     const text = JSON.stringify(d);
     for (const id of [V1, OTHER, LONG1, "FAKE-", "123456", "424242", "777777", "888888", "555555"]) expect(text, id).not.toContain(id);
     expect(K3).toBeTruthy();
+  });
+});
+
+describe("interrupted attempts and resumable", () => {
+  it("marks a cut-off attempt, keeps the raw status and failure class", () => {
+    const rows = attemptRows([row({ status: "failed", failureClass: "interrupted" }), row({ attempt: 2, status: "failed", failureClass: "timeout" })], { startedAt: T1, redact: hide });
+    expect(rows.map((r) => r.interrupted)).toEqual([false, true]);
+    expect(rows[1]).toMatchObject({ status: "failed", failureClass: "interrupted" });
+  });
+  it("copies resumable into run", () => {
+    expect(buildCourseDetail(facts({ resumable: false })).run).toEqual({ id: "grp/a", live: true, hasRunFile: true, resumable: false });
+    expect(buildCourseDetail(facts()).run.resumable).toBe(true);
   });
 });

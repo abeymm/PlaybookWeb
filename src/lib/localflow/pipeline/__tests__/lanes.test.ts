@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildBoard, type BoardInput, type Facts } from "../lanes";
+import { buildBoard, isInterrupted, type BoardInput, type Facts } from "../lanes";
 import { parseRunFile, parseMarker, type RunFile, type Marker } from "../runfile";
 import type { LedgerRow } from "../ledger";
 import { K1, K2, K3, T0, T1, T2, runFileJson, marker } from "./helpers";
@@ -111,5 +111,34 @@ describe("buildBoard without a run file", () => {
   it("an empty run folder gives an empty board", () => {
     const b = buildBoard(input({ run: null }));
     expect(b).toMatchObject({ pending: null, current: [], completed: [] });
+  });
+});
+
+describe("interrupted rows", () => {
+  it("isInterrupted is failed plus interrupted only", () => {
+    expect(isInterrupted("failed", "interrupted")).toBe(true);
+    for (const [s, f] of [["failed", "timeout"], ["ok", "interrupted"], ["failed", null], ["other", "interrupted"]] as const) expect(isInterrupted(s, f)).toBe(false);
+  });
+  it("a cut-off course is counted in interrupted, not in failed; raw values stay", () => {
+    const rows = [row(K1, { status: "failed", failureClass: "interrupted" }), row(K2, { status: "failed", failureClass: "timeout" }), row(K3)];
+    const b = buildBoard(input({ driverAlive: false, run: run({ toRun: [K1, K2, K3] }), rows }));
+    expect(b.counts).toMatchObject({ ok: 1, failed: 1, interrupted: 1 });
+    const c = b.completed.find((x) => x.key === K1);
+    expect(c).toMatchObject({ status: "failed", failureClass: "interrupted", interrupted: true, retryOnResume: true });
+    expect(b.completed.find((x) => x.key === K2)?.interrupted).toBe(false);
+    expect(b.completed.find((x) => x.key === K3)?.interrupted).toBe(false);
+  });
+  it("a pending course whose last earlier attempt was cut off says so", () => {
+    const old = { started: T0, ended: T0 };
+    const b = buildBoard(input({
+      run: run({ toRun: [K1, K2] }),
+      rows: [row(K1, { ...old, status: "failed", failureClass: "interrupted" }), row(K2, { ...old, status: "failed", failureClass: "timeout" })],
+    }));
+    expect(b.pending?.map((p) => p.lastPriorInterrupted)).toEqual([true, false]);
+  });
+  it("skipped and run-less boards carry interrupted false and a zero count", () => {
+    const b = buildBoard(input({ run: run({ toRun: [], skipped: [{ key: K1, reason: "x" }] }) }));
+    expect(b.completed[0].interrupted).toBe(false);
+    expect(b.counts.interrupted).toBe(0);
   });
 });

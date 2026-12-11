@@ -33,6 +33,7 @@ export default function CounterStrip({ board }: { board: BoardResponse }) {
         <Counter label="Running" value={String(c.current)} />
         <Counter label="OK" value={String(c.ok)} />
         <Counter label="Failed" value={String(c.failed)} />
+        {c.interrupted > 0 && <Counter label={board.control.resumable ? "Paused" : "Stopped"} value={String(c.interrupted)} />}
         <Counter label="Skipped" value={String(c.skipped)} />
         {c.other > 0 && <Counter label="Other" value={String(c.other)} />}
         <Counter label="Average per course" value={formatDuration(board.eta.meanOkSeconds)} />

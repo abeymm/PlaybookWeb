@@ -1,7 +1,7 @@
 // coursedetail.ts — pure: everything the course drill-down page shows, assembled from facts already read from disk.
 // Picked fields only; nothing read from disk is spread or passed through. Free text goes through the `redact` callbacks.
 
-import { buildBoard, startedAtOrAfter } from "./lanes";
+import { buildBoard, isInterrupted, startedAtOrAfter } from "./lanes";
 import { holeProgress } from "./holes";
 import type { LedgerRow } from "./ledger";
 import { safeToken } from "./redact";
@@ -87,7 +87,7 @@ export function attemptRows(rows: LedgerRow[], opts: { startedAt: string | null;
   return [...rows].reverse().map((r) => ({
     attempt: r.attempt, startedAt: r.started, endedAt: r.ended, seconds: r.seconds, status: safeToken(r.status) ?? OTHER,
     failureClass: r.failureClass === null ? null : (safeToken(r.failureClass) ?? opts.redact(r.failureClass)),
-    thisStart: startedAtOrAfter(r.started, opts.startedAt),
+    thisStart: startedAtOrAfter(r.started, opts.startedAt), interrupted: isInterrupted(r.status, r.failureClass),
   }));
 }
 
@@ -103,6 +103,8 @@ export interface CourseFacts {
   state: string | null;
   marker: Marker | null;
   driverAlive: boolean;
+  /** RunControl.resumable of the run. */
+  resumable: boolean;
   /** Ledger rows; rows of other keys are ignored. */
   rows: LedgerRow[];
   timing: Timing | null;
@@ -149,7 +151,7 @@ export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
   const attemptStart = f.marker?.started ?? attempts.find((a) => a.startedAt !== null)?.startedAt ?? null;
   const startMs = attemptStart === null || !Number.isFinite(Date.parse(attemptStart)) ? Number.POSITIVE_INFINITY : Date.parse(attemptStart);
   return {
-    run: { id: f.runId, live: f.live, hasRunFile: f.run !== null }, key: f.key, name: f.name, state: f.state, lane, stalled,
+    run: { id: f.runId, live: f.live, hasRunFile: f.run !== null, resumable: f.resumable }, key: f.key, name: f.name, state: f.state, lane, stalled,
     attempt: f.marker ? f.marker.attempt : headerAttempt(attempts[0]), runningSince: f.marker?.started ?? null, attempts,
     stages: stageStrip(f, attemptStart), holes: holeProgress(f.holeFiles, startMs, f.timing?.holes ?? null), qc: f.qc,
     hasLog: f.hasLog, generatedAt: new Date(f.now).toISOString(),

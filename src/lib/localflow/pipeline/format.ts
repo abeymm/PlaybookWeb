@@ -1,6 +1,17 @@
 // format.ts — pure helpers for the pipeline board page (no React, no browser APIs). Unit-tested.
 
-import type { BoardResponse, CompletedItem, HoleProgress, QcFindingRow, RunListItem } from "./types";
+import type {
+  AttemptRow,
+  BoardResponse,
+  CompletedItem,
+  CurrentCard,
+  HoleProgress,
+  PendingItem,
+  QcFindingRow,
+  RunControl,
+  RunListItem,
+  RunPhase,
+} from "./types";
 
 /** "45s", "12m 05s", "1h 03m"; "–" for null. Rounds to whole seconds first. */
 export function formatDuration(seconds: number | null): string {
@@ -48,9 +59,16 @@ export function pickDefaultRun(runs: RunListItem[], wanted: string | null): stri
 export const LIVE_POLL_MS = 2000;
 export const SLOW_POLL_MS = 10000;
 
-/** 2000 ms while the run is live or a card is current; else 10000 ms. */
-export function pollMs(board: Pick<BoardResponse, "run" | "current"> | null): number {
-  if (board && (board.run.live || board.current.length > 0)) return LIVE_POLL_MS;
+/** After a resume was accepted the board polls fast for this long. */
+export const RESUME_FAST_MS = 30000;
+
+type PollBoard = Pick<BoardResponse, "run" | "current"> & { control?: Pick<RunControl, "phase"> };
+
+/** 2000 ms while the run is live, a card is current, the run is stopping, or `nowMs` is before `fastUntilMs`
+ *  (the window after an accepted resume); else 10000 ms. */
+export function pollMs(board: PollBoard | null, fastUntilMs: number = 0, nowMs: number = 0): number {
+  if (nowMs < fastUntilMs) return LIVE_POLL_MS;
+  if (board && (board.run.live || board.current.length > 0 || board.control?.phase === "stopping")) return LIVE_POLL_MS;
   return SLOW_POLL_MS;
 }
 
@@ -59,20 +77,103 @@ export function coursePollMs(detail: { run: { live: boolean }; lane: string } | 
   return detail && detail.run.live && detail.lane === "current" ? LIVE_POLL_MS : SLOW_POLL_MS;
 }
 
-export type CompletedFilter = "all" | "ok" | "failed" | "skipped" | "other";
+export type CompletedFilter = "all" | "ok" | "failed" | "interrupted" | "skipped" | "other";
 
-export function completedBucket(status: string): Exclude<CompletedFilter, "all"> {
+/** An interrupted row (cut off by a stop) is never in "failed". */
+export function completedBucket(status: string, interrupted: boolean = false): Exclude<CompletedFilter, "all"> {
+  if (interrupted) return "interrupted";
   return status === "ok" || status === "failed" || status === "skipped" ? status : "other";
 }
 
 export function completedCounts(items: CompletedItem[]): Record<CompletedFilter, number> {
-  const counts: Record<CompletedFilter, number> = { all: items.length, ok: 0, failed: 0, skipped: 0, other: 0 };
-  for (const i of items) counts[completedBucket(i.status)] += 1;
+  const counts: Record<CompletedFilter, number> = { all: items.length, ok: 0, failed: 0, interrupted: 0, skipped: 0, other: 0 };
+  for (const i of items) counts[completedBucket(i.status, i.interrupted)] += 1;
   return counts;
 }
 
 export function filterCompleted(items: CompletedItem[], filter: CompletedFilter): CompletedItem[] {
-  return filter === "all" ? items : items.filter((i) => completedBucket(i.status) === filter);
+  return filter === "all" ? items : items.filter((i) => completedBucket(i.status, i.interrupted) === filter);
+}
+
+/** "Paused" (the console can start the run again) or "Stopped" for a cut-off course; else the raw status. */
+export function completedLabel(item: Pick<CompletedItem, "status" | "interrupted">, resumable: boolean): string {
+  return item.interrupted ? (resumable ? "Paused" : "Stopped") : item.status;
+}
+
+/** The same label for a ledger row of the drill-down page. */
+export function attemptLabel(row: Pick<AttemptRow, "status" | "interrupted">, resumable: boolean): string {
+  return row.interrupted ? (resumable ? "Paused" : "Stopped") : row.status;
+}
+
+const PHASE_LABEL: Record<RunPhase, string> = {
+  running: "Running",
+  stopping: "Stopping",
+  paused: "Paused",
+  stopped: "Stopped",
+  finished: "Finished",
+  unknown: "",
+};
+
+/** Chip text of a run phase; empty for unknown. */
+export function phaseLabel(phase: RunPhase): string {
+  return PHASE_LABEL[phase] ?? "";
+}
+
+/** "Resume (N left)" for a paused run; "Retry N unfinished" for a finished one that still has courses left. */
+export function resumeButtonLabel(control: Pick<RunControl, "phase" | "canResume" | "unfinished">): string {
+  return control.phase === "finished" ? `Retry ${control.unfinished} unfinished` : `Resume (${control.unfinished} left)`;
+}
+
+/** Tooltip of the "failed before" chip in the Pending lane. */
+export function pendingPriorNote(item: Pick<PendingItem, "lastPriorInterrupted" | "lastPriorFailureClass">): string {
+  if (item.lastPriorInterrupted) return "Stopped earlier. Continues from its finished holes.";
+  return item.lastPriorFailureClass ? `Last failure: ${item.lastPriorFailureClass}` : "No failure class recorded";
+}
+
+/** The Pending lane chip: amber "continues" for a course cut off by a stop, red "failed before" otherwise; null with no prior attempt. */
+export function pendingChip(
+  item: Pick<PendingItem, "priorAttempts" | "lastPriorInterrupted" | "lastPriorFailureClass">
+): { text: string; tone: "amber" | "red"; title: string } | null {
+  if (item.priorAttempts <= 0) return null;
+  const title = pendingPriorNote(item);
+  return item.lastPriorInterrupted
+    ? { text: "continues", tone: "amber", title }
+    : { text: `failed before ×${item.priorAttempts}`, tone: "red", title };
+}
+
+/** Status cell of the attempts table: an interrupted row reads "cut off by a stop" (neutral); others show the raw status. */
+export function attemptStatusView(row: Pick<AttemptRow, "status" | "interrupted">): { text: string; muted: boolean } {
+  return row.interrupted ? { text: "cut off by a stop", muted: true } : { text: row.status, muted: false };
+}
+
+/** Resume stays locked in the 30 s window after an accepted resume, until the run reads "running". */
+export function resumeLocked(windowOpen: boolean, phase: RunPhase): boolean {
+  return windowOpen && phase !== "running";
+}
+
+/** The filter to apply: the interrupted filter falls back to "all" when no such row is left. */
+export function effectiveFilter(filter: CompletedFilter, counts: Record<CompletedFilter, number>): CompletedFilter {
+  return filter === "interrupted" && counts.interrupted === 0 ? "all" : filter;
+}
+
+/** The fast-poll deadline, only for the run it was set for; else 0. */
+export function fastUntilFor(state: { run: string; until: number } | null, runId: string | null): number {
+  return state && state.run === runId ? state.until : 0;
+}
+
+/** "Name: 3 of 18 holes" for the stop dialog; holes finished in this attempt or kept from an earlier one. */
+export function courseProgressText(card: Pick<CurrentCard, "key" | "name"> & { holes: Pick<HoleProgress, "expected" | "done" | "kept"> }): string {
+  const finished = new Set([...card.holes.done, ...card.holes.kept]).size;
+  const of = card.holes.expected === null ? "" : ` of ${card.holes.expected}`;
+  return `${card.name ?? shortKey(card.key)}: ${finished}${of} holes`;
+}
+
+/** The sentence and optional detail of a refused control request (any body; unknown shapes fall back to the status). */
+export function controlFailure(status: number, body: unknown): { error: string; detail: string | null } {
+  const o = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const error = typeof o.error === "string" && o.error ? o.error : `HTTP ${status}`;
+  const detail = typeof o.detail === "string" && o.detail ? o.detail : null;
+  return { error, detail };
 }
 
 /** Rows drawn per lane. */
