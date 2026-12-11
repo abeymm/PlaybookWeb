@@ -20,6 +20,11 @@ function isStyled(cls: string): cls is FeatureClass {
   return (STYLED_CLASSES as ReadonlySet<string>).has(cls);
 }
 
+/**
+ * Map data for one hole's polygons. The map draws one fill layer in feature order, so `rough` (which may overlap trees) is
+ * emitted first, then every other class in its given order (a stable partition): rough is always the bottom layer. Shape ids
+ * (`fid`) come from a per-class counter and do not depend on this order.
+ */
 export function holeToMapData(hole: HoleResponse): HoleMapData {
   const seen: Record<string, number> = {};
   const unstyled = new Map<string, number>();
@@ -38,12 +43,13 @@ export function holeToMapData(hole: HoleResponse): HoleMapData {
       geometry: { type: "Polygon", coordinates: p.rings },
     });
   }
+  const ordered = [...features.filter((f) => f.properties?.cls === "rough"), ...features.filter((f) => f.properties?.cls !== "rough")];
   const line: GeoJSON.Feature[] =
     hole.centerline.length > 1
       ? [{ type: "Feature", properties: { kind: "primary" }, geometry: { type: "LineString", coordinates: hole.centerline } }]
       : [];
   return {
-    polygonFC: { type: "FeatureCollection", features },
+    polygonFC: { type: "FeatureCollection", features: ordered },
     centerlineFC: { type: "FeatureCollection", features: line },
     bbox: hole.bbox,
     unstyled: [...unstyled].map(([cls, count]) => ({ cls, count })),

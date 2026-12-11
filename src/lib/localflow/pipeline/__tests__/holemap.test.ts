@@ -27,6 +27,14 @@ const poly = (cls: string, labeler: number | null = null, specialist: number | n
 });
 
 describe("holeToMapData", () => {
+  it("draws rough first (bottom layer) without changing any fid; no rough keeps the order", () => {
+    const md = holeToMapData(hole({ polygons: [poly("tree"), poly("rough"), poly("green")] }));
+    const props = md.polygonFC.features.map((f) => f.properties);
+    expect(props.map((p) => p?.cls)).toEqual(["rough", "tree", "green"]);
+    expect(props.map((p) => p?.fid)).toEqual(["h7-rough-0", "h7-tree-0", "h7-green-0"]);
+    const plain = holeToMapData(hole({ polygons: [poly("tree"), poly("green"), poly("tree")] }));
+    expect(plain.polygonFC.features.map((f) => f.properties?.fid)).toEqual(["h7-tree-0", "h7-green-0", "h7-tree-1"]);
+  });
   it("emits the same feature shape the map reads (props fid, cls; Polygon)", () => {
     const md = holeToMapData(hole({ polygons: [poly("green")] }));
     const expected = toPolygonFC([{ fid: "h7-green-0", cls: "green", ring: RING }]);
