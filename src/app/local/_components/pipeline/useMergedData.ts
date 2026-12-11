@@ -1,13 +1,19 @@
 "use client";
 
-// useMergedData — fetch the course's merged shapes once when `enabled` first becomes true for a run, course and merged-file
-// write time (`writtenAt`). Keeps the data across hole changes and ignores late replies. After a failed fetch it tries again
+// useCourseShapes — fetch one course-level view ("merged" or "final") once when `enabled` first becomes true for a run, course and
+// that file's write time (`writtenAt`); one hook instance per view. Keeps the data across hole changes and ignores late replies. After a failed fetch it tries again
 // on each later board poll (`pollStamp`) until one succeeds, as useHoleData does; after a success it never fetches the same
 // run, course and `writtenAt` again.
 
 import { useEffect, useRef, useState } from "react";
 import { mergedFetchKey, nextFailedTick } from "@/lib/localflow/pipeline/holemap";
-import type { MergedResponse } from "@/lib/localflow/pipeline/types";
+import type { FinalResponse, MergedResponse } from "@/lib/localflow/pipeline/types";
+
+export type CourseView = "merged" | "final";
+interface Shapes {
+  merged: MergedResponse;
+  final: FinalResponse;
+}
 
 interface Failure {
   /** The `writtenAt` that failed. */
@@ -18,22 +24,23 @@ interface Failure {
   tried: string | null;
 }
 
-interface State {
+interface State<T> {
   /** The run and course the data belongs to. */
   scope: string;
-  merged: MergedResponse | null;
+  data: T | null;
   failure: Failure | null;
 }
 
-export function useMergedData(
+export function useCourseShapes<V extends CourseView>(
+  view: V,
   runId: string,
   key: string,
   enabled: boolean,
   writtenAt: string | null,
   pollStamp: string,
-): { merged: MergedResponse | null; notReady: boolean } {
+): { data: Shapes[V] | null; notReady: boolean } {
   const scope = `${runId}|${key}`;
-  const [state, setState] = useState<State>({ scope, merged: null, failure: null });
+  const [state, setState] = useState<State<Shapes[V]>>({ scope, data: null, failure: null });
   const current = state.scope === scope;
   const failure = current && writtenAt !== null && state.failure?.writtenAt === writtenAt ? state.failure : null;
   const failedTick = nextFailedTick(failure, pollStamp);
@@ -47,20 +54,20 @@ export function useMergedData(
     const baseKey = mergedFetchKey(runId, key, writtenAt);
     if (loadedBase.current === baseKey) return;
     let cancelled = false;
-    fetch(`/local/api/pipeline/merged?run=${encodeURIComponent(runId)}&key=${encodeURIComponent(key)}`, { cache: "no-store" })
+    fetch(`/local/api/pipeline/${view}?run=${encodeURIComponent(runId)}&key=${encodeURIComponent(key)}`, { cache: "no-store" })
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return (await r.json()) as MergedResponse;
+        return (await r.json()) as Shapes[V];
       })
-      .then((merged) => {
+      .then((data) => {
         if (cancelled) return;
         loadedBase.current = baseKey;
-        setState({ scope, merged, failure: null });
+        setState({ scope, data, failure: null });
       })
       .catch(() => {
         if (cancelled) return;
         loadedBase.current = null;
-        setState((s) => ({ scope, merged: s.scope === scope ? s.merged : null, failure: { writtenAt, stamp: pollStamp, tried: failedTick } }));
+        setState((s) => ({ scope, data: s.scope === scope ? s.data : null, failure: { writtenAt, stamp: pollStamp, tried: failedTick } }));
       });
     return () => {
       cancelled = true;
@@ -69,5 +76,5 @@ export function useMergedData(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchKey]);
 
-  return { merged: current ? state.merged : null, notReady: failure !== null };
+  return { data: current ? state.data : null, notReady: failure !== null };
 }

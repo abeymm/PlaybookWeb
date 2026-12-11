@@ -113,6 +113,8 @@ export interface CourseFacts {
   hasLog: boolean;
   /** The merged file's time, stale flag and counts; null when there is no readable merged file. */
   merge: CourseDetailResponse["merge"];
+  /** The final course file's time, counts and cleanup record; null when there is no readable final file. */
+  final: CourseDetailResponse["final"];
   /** Epoch milliseconds. */
   now: number;
   /** Hides vendor ids in `failureClass` text that is not a plain token; returns null to withhold (own id unknown). */
@@ -167,6 +169,6 @@ export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
     run: { id: f.runId, live: f.live, hasRunFile: f.run !== null, resumable: f.resumable }, key: f.key, name: f.name, state: f.state, lane, stalled,
     attempt: f.marker ? f.marker.attempt : headerAttempt(attempts[0]), runningSince: f.marker?.started ?? null, attempts,
     stages: stageStrip(f, attemptStart), holes: holeProgress(f.holeFiles, startMs, f.timing?.holes ?? null), qc: f.qc,
-    hasLog: f.hasLog, merge: f.merge, generatedAt: new Date(f.now).toISOString(),
+    hasLog: f.hasLog, merge: f.merge, final: f.final, generatedAt: new Date(f.now).toISOString(),
   };
 }

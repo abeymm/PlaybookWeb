@@ -277,6 +277,33 @@ export interface MergedResponse {
   counts: Record<string, MergeCount>;
 }
 
+/** The pipeline's cleanup record in the final course file: shapes farther than `limitM` metres from every hole centre line were removed. */
+export interface FinalCleanup {
+  limitM: number;
+  /** Shapes removed per class. */
+  dropped: Record<string, number>;
+  treesCut: number;
+  lines: number;
+}
+
+/** The final course, from `runs/<key>/cache/<key>.json`. Picked fields only; never the whole file, never an id. */
+export interface FinalResponse {
+  key: string;
+  /** When the final file was written, ISO 8601. */
+  writtenAt: string;
+  /** True when the file was written before the start of the course's newest attempt. */
+  stale: boolean;
+  polygons: HolePolygon[];
+  /** [[west, south], [east, north]] over all shapes; null with no shapes. */
+  bbox: [LngLatPair, LngLatPair] | null;
+  /** Features per class (every feature, drawn or not). */
+  counts: Record<string, number>;
+  /** Features that no hole lists in its `featureIds`. */
+  unowned: number;
+  /** null when the file has no well-formed cleanup record (built by older code). */
+  cleanup: FinalCleanup | null;
+}
+
 /** One ledger row of this course, newest first. A skip row has attempt 0 and status "skipped". */
 export interface AttemptRow {
   attempt: number;
@@ -336,6 +363,8 @@ export interface CourseDetailResponse {
   hasLog: boolean;
   /** The merge across holes; null when there is no readable merged file. */
   merge: { writtenAt: string; stale: boolean; counts: Record<string, MergeCount> } | null;
+  /** The final course file's time, counts and cleanup record; null when there is no readable final file. */
+  final: { writtenAt: string; stale: boolean; counts: Record<string, number>; unowned: number; cleanup: FinalCleanup | null } | null;
   generatedAt: string;
 }
 

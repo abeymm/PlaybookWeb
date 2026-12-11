@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { listRuns, loadBoard, loadCourseDetail, loadHole, loadLogTail, loadMerged, resetPipelineCaches, type ServerOpts } from "../server";
+import { listRuns, loadBoard, loadCourseDetail, loadFinal, loadHole, loadLogTail, loadMerged, resetPipelineCaches, type ServerOpts } from "../server";
 import { K1, K2, K3, V1, V2, V3, LONG1, T0, T1, T2, makeRun, tempRoot, runFileJson, ledgerRow, marker, timingJson } from "./helpers";
 
 const NOW = Date.parse("2026-12-10T23:30:00+00:00");
@@ -440,16 +440,126 @@ describe("loadMerged", () => {
     fs.writeFileSync(file, JSON.stringify(mergedJson));
     expect(ok(loadMerged(root, "a", K1, opts())).polygons).toHaveLength(1);
   });
-  it("keeps at most 4 files: the oldest is read again", () => {
-    const keys = [K1, K2, K3, "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"];
+  it("keeps at most 8 files: the oldest is read again", () => {
+    const keys = [K1, K2, K3, ...[4, 5, 6, 7, 8, 9].map((d) => `${String(d).repeat(8)}-${String(d).repeat(4)}-${d}${String(d).repeat(3)}-8${String(d).repeat(3)}-${String(d).repeat(12)}`)];
     const dir = mk(Object.fromEntries(keys.map((k) => [`runs/${k}/course_nosam.json`, JSON.stringify(mergedJson)])));
     const read = vi.spyOn(fs, "readFileSync");
     const reads = (k: string) => read.mock.calls.filter((c) => c[0] === path.join(dir, "runs", k, "course_nosam.json")).length;
     for (const k of keys) ok(loadMerged(root, "a", k, opts()));
     for (const k of keys.slice(1)) ok(loadMerged(root, "a", k, opts()));
-    expect(keys.slice(1).map(reads)).toEqual([1, 1, 1, 1]);
+    expect(keys.slice(1).map(reads)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
     ok(loadMerged(root, "a", K1, opts()));
     expect(reads(K1)).toBe(2);
+  });
+});
+
+describe("loadFinal", () => {
+  const sq = (lat: number, lng: number): { lat: number; lng: number }[] => [
+    { lat, lng }, { lat, lng: lng + 0.001 }, { lat: lat + 0.001, lng: lng + 0.001 }, { lat: lat + 0.001, lng },
+  ];
+  const finalJson = [{
+    features: [{ osmId: "f1", tags: { golf: "green" }, coordinates: sq(37.0, -122.0), centroid: { lat: 1, lng: 2 } }],
+    holes: [{ holeNumber: 1, featureIds: ["f1"] }], generator: { relevance: { limitM: 50, dropped: { tree: 2 }, treesCut: 1, lines: 3 } }, secretThing: "x",
+  }];
+  const REL = `runs/${K1}/cache/${K1}.json`;
+  const mk = (files: Record<string, string> = { [REL]: JSON.stringify(finalJson) }, over: Parameters<typeof makeRun>[2] = {}) =>
+    makeRun(root, "a", { run: runFileJson(), ledger: [ledgerRow(K1)], files, ...over });
+  const setTime = (file: string, iso: string) => fs.utimesSync(file, new Date(iso), new Date(iso));
+  const ok = (r: ReturnType<typeof loadFinal>) => {
+    if (!r.ok) throw new Error(r.error);
+    return r.final;
+  };
+  const nr = { ok: false, status: 404, error: "final course not ready" };
+
+  it("returns picked fields, the file's write time, the counts and the cleanup record", () => {
+    const dir = mk();
+    setTime(path.join(dir, REL), "2026-12-10T23:30:00.000Z");
+    const f = ok(loadFinal(root, "a", K1, opts()));
+    expect(f).toMatchObject({ key: K1, writtenAt: "2026-12-10T23:30:00.000Z", stale: false, counts: { green: 1 }, unowned: 0, cleanup: { limitM: 50, dropped: { tree: 2 }, treesCut: 1, lines: 3 } });
+    expect(f.polygons).toHaveLength(1);
+    expect(JSON.stringify(f)).not.toMatch(/secretThing|centroid|f1|FAKE-/);
+  });
+  it("stale is true when the file is older than the newest attempt start, else false (also on the course page)", () => {
+    const dir = mk();
+    const file = path.join(dir, REL);
+    setTime(file, "2026-12-10T22:00:00.000Z"); // before T1 (23:10)
+    expect(ok(loadFinal(root, "a", K1, opts())).stale).toBe(true);
+    expect(loadCourseDetail(root, "a", K1, opts())).toMatchObject({ ok: true, course: { final: { stale: true } } });
+    setTime(file, "2026-12-10T23:15:00.000Z"); // after T1
+    expect(ok(loadFinal(root, "a", K1, opts())).stale).toBe(false);
+    expect(loadCourseDetail(root, "a", K1, opts())).toMatchObject({ ok: true, course: { final: { stale: false } } });
+  });
+  it("two courses polled alternately (merged and final each) are read once each", () => {
+    const mergedJson = JSON.stringify({ merged: { green: [[[[37.0, -122.0], [37.0, -121.99], [37.01, -121.99]]]] } });
+    const dir = mk(Object.fromEntries([K1, K2].flatMap((k) => [[`runs/${k}/cache/${k}.json`, JSON.stringify(finalJson)], [`runs/${k}/course_nosam.json`, mergedJson]])));
+    const read = vi.spyOn(fs, "readFileSync");
+    const total = () => read.mock.calls.filter((c) => String(c[0]).startsWith(path.join(dir, "runs"))).length;
+    for (let i = 0; i < 3; i++) for (const k of [K1, K2]) { ok(loadFinal(root, "a", k, opts())); expect(loadMerged(root, "a", k, opts()).ok).toBe(true); }
+    expect(total()).toBe(4);
+  });
+  it("404 final course not ready for a missing file, bad JSON, wrong shape, a folder and a link", () => {
+    const dir = mk({ [`runs/${K2}/cache/${K2}.json`]: "not json", [`runs/${K3}/cache/${K3}.json`]: "[1]" });
+    for (const k of [K1, K2, K3]) expect(loadFinal(root, "a", k, opts()), k).toEqual(nr);
+    const key4 = "44444444-4444-4444-8444-444444444444";
+    fs.mkdirSync(path.join(dir, "runs", key4, "cache", `${key4}.json`), { recursive: true });
+    expect(loadFinal(root, "a", key4, opts())).toEqual(nr);
+    const target = path.join(dir, "elsewhere.json");
+    fs.writeFileSync(target, JSON.stringify(finalJson));
+    fs.mkdirSync(path.join(dir, "runs", K1, "cache"), { recursive: true });
+    fs.symlinkSync(target, path.join(dir, "runs", K1, "cache", `${K1}.json`));
+    expect(loadFinal(root, "a", K1, opts())).toEqual(nr);
+  });
+  it("400 for a bad key, 404 for an unlisted run", () => {
+    mk();
+    expect(loadFinal(root, "a", "../x", opts())).toEqual({ ok: false, status: 400, error: "invalid course key" });
+    expect(loadFinal(root, "zz", K1, opts())).toEqual({ ok: false, status: 404, error: "no such run" });
+    expect(loadFinal(root, "../x", K1, opts())).toMatchObject({ ok: false, status: 404 });
+  });
+  it("is served from the cache while mtime and size are unchanged (also for the course page), and re-read after a change", () => {
+    const dir = mk();
+    const file = path.join(dir, REL);
+    const read = vi.spyOn(fs, "readFileSync");
+    const reads = () => read.mock.calls.filter((c) => c[0] === file).length;
+    ok(loadFinal(root, "a", K1, opts()));
+    ok(loadFinal(root, "a", K1, opts()));
+    expect(loadCourseDetail(root, "a", K1, opts())).toMatchObject({ ok: true, course: { final: { counts: { green: 1 }, unowned: 0 } } });
+    expect(reads()).toBe(1);
+    fs.writeFileSync(file, JSON.stringify([{ ...finalJson[0], features: [{ osmId: "f1", tags: { golf: "bunker" }, coordinates: sq(37.0, -122.0) }] }]));
+    expect(ok(loadFinal(root, "a", K1, opts())).polygons[0].cls).toBe("bunker");
+    expect(reads()).toBe(2);
+  });
+  it("the course page has final null and no re-read for an unusable file; a missing file is not cached", () => {
+    const dir = mk({ [REL]: "not json" });
+    const file = path.join(dir, REL);
+    const read = vi.spyOn(fs, "readFileSync");
+    const reads = () => read.mock.calls.filter((c) => c[0] === file).length;
+    expect(loadFinal(root, "a", K1, opts())).toEqual(nr);
+    expect(loadFinal(root, "a", K1, opts())).toEqual(nr);
+    expect(loadCourseDetail(root, "a", K1, opts())).toMatchObject({ ok: true, course: { final: null } });
+    expect(reads()).toBe(1);
+    fs.writeFileSync(file, JSON.stringify(finalJson));
+    expect(ok(loadFinal(root, "a", K1, opts())).polygons).toHaveLength(1);
+    expect(reads()).toBe(2);
+    fs.unlinkSync(file);
+    expect(loadFinal(root, "a", K1, opts())).toEqual(nr);
+    fs.writeFileSync(file, JSON.stringify(finalJson));
+    expect(ok(loadFinal(root, "a", K1, opts())).polygons).toHaveLength(1);
+  });
+  it("the merged and final files are cached side by side, and the whole cache stays bounded at 8 files", () => {
+    const keys = [K1, K2, K3, ...[4, 5].map((d) => `${String(d).repeat(8)}-${String(d).repeat(4)}-${d}${String(d).repeat(3)}-8${String(d).repeat(3)}-${String(d).repeat(12)}`)];
+    const mergedJson = JSON.stringify({ merged: { green: [[[[37.0, -122.0], [37.0, -121.99], [37.01, -121.99]]]] } });
+    const dir = mk(Object.fromEntries(keys.flatMap((k) => [[`runs/${k}/cache/${k}.json`, JSON.stringify(finalJson)], [`runs/${k}/course_nosam.json`, mergedJson]])));
+    const read = vi.spyOn(fs, "readFileSync");
+    const reads = (rel: string) => read.mock.calls.filter((c) => c[0] === path.join(dir, rel)).length;
+    ok(loadFinal(root, "a", K1, opts()));
+    expect(loadMerged(root, "a", K1, opts()).ok).toBe(true);
+    ok(loadFinal(root, "a", K1, opts()));
+    expect(loadMerged(root, "a", K1, opts()).ok).toBe(true);
+    expect([reads(REL), reads(`runs/${K1}/course_nosam.json`)]).toEqual([1, 1]);
+    for (const k of keys.slice(1)) ok(loadFinal(root, "a", k, opts())); // 5 finals + 1 merged = 6 files, then 3 more merged
+    for (const k of keys.slice(1, 4)) expect(loadMerged(root, "a", k, opts()).ok).toBe(true); // 9th distinct file: the oldest (K1 final) goes
+    ok(loadFinal(root, "a", K1, opts()));
+    expect(reads(REL)).toBe(2);
   });
 });
 

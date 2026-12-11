@@ -18,7 +18,7 @@ const marker = (over: Record<string, unknown> = {}) => ({ key: K1, attempt: 1, s
 function facts(over: Partial<CourseFacts> = {}): CourseFacts {
   return {
     runId: "grp/a", live: true, run: run(), key: K1, name: "Some Golf Links", state: "NV", marker: null, driverAlive: true,
-    rows: [], timing: null, holeFiles: [], qc: null, hasLog: false, merge: null, now: NOW, redact: hide, resumable: true, ...over,
+    rows: [], timing: null, holeFiles: [], qc: null, hasLog: false, merge: null, final: null, now: NOW, redact: hide, resumable: true, ...over,
   };
 }
 const ms = (t: string): number => Date.parse(t);
@@ -36,6 +36,11 @@ describe("attemptStartOf and writtenBeforeAttempt", () => {
     expect(writtenBeforeAttempt(ms(T1) + 1, T1)).toBe(false);
     expect(writtenBeforeAttempt(0, null)).toBe(false);
     expect(writtenBeforeAttempt(0, "not a time")).toBe(false);
+  });
+  it("buildCourseDetail passes the final facts through", () => {
+    const final = { writtenAt: T1, stale: true, counts: { green: 2 }, unowned: 1, cleanup: null };
+    expect(buildCourseDetail(facts({ final })).final).toEqual(final);
+    expect(buildCourseDetail(facts()).final).toBeNull();
   });
   it("buildCourseDetail passes the merge facts through", () => {
     const merge = { writtenAt: T1, stale: true, counts: { green: { raw: 2, merged: 1 } } };

@@ -13,6 +13,7 @@ import CourseHeader, { BackLink } from "./CourseHeader";
 import CourseHole from "./CourseHole";
 import HoleGrid from "./HoleGrid";
 import LogTail from "./LogTail";
+import FinalTable from "./FinalTable";
 import MergeTable from "./MergeTable";
 import QcSection from "./QcSection";
 import StageStrip from "./StageStrip";
@@ -58,12 +59,13 @@ function Body({ detail, hole, setHole }: { detail: CourseDetailResponse; hole: n
               Follow latest
             </button>
           )}
-          <CourseHole runId={detail.run.id} courseKey={detail.key} attempt={detail.attempt} n={n} pollStamp={detail.generatedAt} merge={detail.merge} />
+          <CourseHole runId={detail.run.id} courseKey={detail.key} attempt={detail.attempt} n={n} pollStamp={detail.generatedAt} merge={detail.merge} final={detail.final} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <QcSection qc={detail.qc} built={built} onPick={setHole} />
           <AttemptsTable attempts={detail.attempts} />
           {detail.merge && <MergeTable merge={detail.merge} />}
+          {detail.final && <FinalTable final={detail.final} />}
           {detail.hasLog && (
             <div className="min-w-0">
               <button type="button" onClick={() => setShowLog((v) => !v)} className="text-xs underline">{showLog ? "Hide log" : "Show log"}</button>

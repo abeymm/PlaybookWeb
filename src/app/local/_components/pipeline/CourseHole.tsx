@@ -1,7 +1,7 @@
 "use client";
 
 // CourseHole — the chosen hole drawn on the shared map with its facts. The map is mounted only once a hole is chosen.
-// A two-button toggle switches the shapes between this hole's raw model output and the whole course's merged shapes.
+// A three-button toggle switches the shapes between this hole's raw model output, the whole course's merged shapes and the final course file.
 
 import { useCallback, useMemo, useState } from "react";
 import { timingFacts } from "@/lib/localflow/pipeline/format";
@@ -10,12 +10,13 @@ import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
 import { cn } from "@/lib/utils";
 import { Facts, MapView } from "./MapView";
 import { useHoleData } from "./useHoleData";
-import { useMergedData } from "./useMergedData";
+import { useCourseShapes } from "./useMergedData";
 
-type View = "raw" | "merged";
+type View = "raw" | "merged" | "final";
 const VIEWS: { id: View; label: string }[] = [
   { id: "raw", label: "Raw (this hole)" },
   { id: "merged", label: "Merged (course)" },
+  { id: "final", label: "Final (course)" },
 ];
 const AMBER = "text-[11px] text-amber-700 dark:text-amber-300";
 
@@ -26,6 +27,7 @@ export default function CourseHole({
   n,
   pollStamp,
   merge,
+  final,
 }: {
   runId: string;
   courseKey: string;
@@ -33,30 +35,35 @@ export default function CourseHole({
   n: number | null;
   pollStamp: string;
   merge: CourseDetailResponse["merge"];
+  final: CourseDetailResponse["final"];
 }) {
   const [basemap, setBasemap] = useState<"naip" | "osm">("naip");
   const { hole, notReady } = useHoleData(runId, courseKey, attempt ?? 0, n, pollStamp);
   const onNaipError = useCallback(() => setBasemap("osm"), []);
   const [chosen, setChosen] = useState<View>("raw");
-  const view: View = merge === null ? "raw" : chosen;
+  const view: View = (chosen === "merged" && merge === null) || (chosen === "final" && final === null) ? "raw" : chosen;
   const isMerged = view === "merged";
-  const { merged, notReady: mergedNotReady } = useMergedData(runId, courseKey, isMerged, merge?.writtenAt ?? null, pollStamp);
+  const isFinal = view === "final";
+  const isCourse = isMerged || isFinal;
+  const { data: merged, notReady: mergedNotReady } = useCourseShapes("merged", runId, courseKey, isMerged, merge?.writtenAt ?? null, pollStamp);
+  const { data: finalData, notReady: finalNotReady } = useCourseShapes("final", runId, courseKey, isFinal, final?.writtenAt ?? null, pollStamp);
   const rawData = useMemo(() => (hole ? holeToMapData(hole) : null), [hole]);
   const mergedData = useMemo(() => (merged ? mergedToMapData(merged, hole) : null), [merged, hole]);
-  const data = isMerged ? mergedData : rawData;
-  const timings = hole && !isMerged ? timingFacts(hole.timings) : "";
+  const finalMap = useMemo(() => (finalData ? mergedToMapData(finalData, hole) : null), [finalData, hole]);
+  const data = isMerged ? mergedData : isFinal ? finalMap : rawData;
+  const timings = hole && !isCourse ? timingFacts(hole.timings) : "";
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <div className="text-xs font-medium">{n === null ? "Hole map" : `Hole ${hole?.hole ?? n} · ${isMerged ? "merged across holes" : "raw model output"}`}</div>
+      <div className="text-xs font-medium">{n === null ? "Hole map" : `Hole ${hole?.hole ?? n} · ${isMerged ? "merged across holes" : isFinal ? "final course" : "raw model output"}`}</div>
       <div className="flex flex-wrap gap-1">
         {VIEWS.map((v) => (
           <button
             key={v.id}
             type="button"
             aria-pressed={view === v.id}
-            disabled={v.id === "merged" && merge === null}
-            title={v.id === "merged" && merge === null ? "Not merged yet" : undefined}
+            disabled={(v.id === "merged" && merge === null) || (v.id === "final" && final === null)}
+            title={v.id === "merged" && merge === null ? "Not merged yet" : v.id === "final" && final === null ? "Not written yet" : undefined}
             onClick={() => setChosen(v.id)}
             className={cn(
               "rounded-full border px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-50",
@@ -67,6 +74,7 @@ export default function CourseHole({
           </button>
         ))}
         {merge === null && <span className="self-center text-[11px] text-muted-foreground">Not merged yet</span>}
+        {final === null && <span className="self-center text-[11px] text-muted-foreground">Not written yet</span>}
       </div>
       {n === null ? (
         <div className="flex h-[300px] items-center justify-center rounded border border-border text-xs text-muted-foreground xl:h-[420px]">No hole built yet.</div>
@@ -75,7 +83,7 @@ export default function CourseHole({
           {data ? (
             <MapView data={data} basemap={basemap} onNaipError={onNaipError} />
           ) : (
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">{isMerged ? (mergedNotReady ? "merged shapes not ready yet" : "Loading merged shapes…") : notReady ? `hole ${n} not ready yet` : "Loading hole…"}</div>
+            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">{isMerged ? (mergedNotReady ? "merged shapes not ready yet" : "Loading merged shapes…") : isFinal ? (finalNotReady ? "final course not ready yet" : "Loading final course…") : notReady ? `hole ${n} not ready yet` : "Loading hole…"}</div>
           )}
         </div>
       )}
@@ -85,8 +93,15 @@ export default function CourseHole({
           {merge?.stale && <p className={AMBER}>This merged file is from an earlier attempt.</p>}
         </>
       )}
+      {isFinal && n !== null && (
+        <>
+          <p className="text-[11px] text-muted-foreground">The course file as last written.</p>
+          {final?.stale && <p className={AMBER}>This course file is from an earlier attempt.</p>}
+          {final?.cleanup && <p className="text-[11px] text-muted-foreground">Cleanup record: shapes beyond {final.cleanup.limitM} m of every hole centre line were removed.</p>}
+        </>
+      )}
       {n !== null && notReady && data && <p className={AMBER}>hole {n} not ready yet</p>}
-      {hole && rawData && !isMerged && <Facts hole={hole} data={rawData} />}
+      {hole && rawData && !isCourse && <Facts hole={hole} data={rawData} />}
       {timings && <p className="break-words text-[11px] text-muted-foreground">{timings}</p>}
     </div>
   );

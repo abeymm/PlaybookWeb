@@ -15,14 +15,15 @@ import { attemptStartOf, buildCourseDetail, pickQc, writtenBeforeAttempt } from 
 import { buildBoard, type Facts } from "./lanes";
 import { parseLedger, type LedgerRow, type ParsedLedger } from "./ledger";
 import { parseHoleFile } from "./holefile";
+import { parseFinalFile } from "./finalfile";
 import { parseMergedFile } from "./mergedfile";
-import { courseNosamPath, holeFilePath, holesDir, isValidHoleNumber, isValidRunId, ledgerPath, logPath, markerPath, qcFilePath, courseDir, runDir, runFilePath, runningDir, timingPath } from "./paths";
+import { courseNosamPath, finalCoursePath, holeFilePath, holesDir, isValidHoleNumber, isValidRunId, ledgerPath, logPath, markerPath, qcFilePath, courseDir, runDir, runFilePath, runningDir, timingPath } from "./paths";
 import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
 import { holeProgress } from "./holes";
 import { blockerFor, controlFor, earlierProcessAlive, resetControlCaches, type ControlDeps } from "./controlFacts";
-import type { BoardResponse, BoardRun, CourseDetailResponse, HoleResponse, LogResponse, MergedResponse, RunListItem } from "./types";
+import type { BoardResponse, BoardRun, CourseDetailResponse, FinalResponse, HoleResponse, LogResponse, MergedResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
 
 export type Failure = { ok: false; status: number; error: string };
@@ -62,7 +63,7 @@ const listCache = new Map<string, { at: number; items: RunListItem[] }>();
 const ledgerCache = new Map<string, { size: number; mtimeMs: number; parsed: ParsedLedger }>();
 const worklistCache = new Map<string, { size: number; mtimeMs: number; sha: string; map: Map<string, WorklistEntry> }>();
 // A found name is kept forever; a miss is remembered with the key's newest ledger row, and retried only when that row changes.
-const mergedCache = new Map<string, { size: number; mtimeMs: number; parsed: MergedResponse | null }>();
+const courseFileCache = new Map<string, { size: number; mtimeMs: number; parsed: unknown }>();
 const nameCache = new Map<string, { name: string } | { missStamp: string }>();
 
 /** Forget every cache (tests). */
@@ -71,7 +72,7 @@ export function resetPipelineCaches(): void {
   ledgerCache.clear();
   worklistCache.clear();
   nameCache.clear();
-  mergedCache.clear();
+  courseFileCache.clear();
   resetControlCaches();
 }
 
@@ -385,30 +386,39 @@ export function loadHole(root: string, id: string, key: string, n: number, opts?
 
 // ---- the merge across holes -------------------------------------------------------------------
 
-const MERGED_CACHE_MAX = 4;
+const COURSE_FILE_CACHE_MAX = 8;
 const MERGED_NOT_READY = (): Failure => fail(404, "merged shapes not ready");
+const FINAL_NOT_READY = (): Failure => fail(404, "final course not ready");
 
 /**
- * The parsed, picked merged file (9 to 12 MB of JSON on disk, so the raw JSON is never kept). One lstat when cached; re-read
- * when the file's mtime or size changed. At most 4 files are kept; the oldest goes first. null for a missing, linked,
- * unreadable or unparsable file; an unusable file is remembered (as null) against the same mtime and size, a missing one is not. `stale` in the result is always false here: it depends on the attempt, not the file.
+ * A big course file (merged: 9 to 12 MB of JSON; final: similar), parsed and picked by `parse`; the raw JSON is never kept.
+ * One lstat when cached; re-read when the file's mtime or size changed. At most 8 files are kept (merged and final share
+ * the limit: one course page uses 2); the oldest goes first. null for a missing, linked, unreadable or unparsable file; an unusable file is remembered
+ * (as null) against the same mtime and size, a missing one is not.
  */
-function readMerged(file: string, key: string): MergedResponse | null {
+function readCourseFile<T>(file: string, parse: (value: unknown, writtenAt: string) => T | null): T | null {
   const st = lstatOrNull(file);
   if (!st || !st.isFile()) return null;
-  const hit = mergedCache.get(file);
-  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.parsed;
-  let parsed: MergedResponse | null = null;
+  const hit = courseFileCache.get(file);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.parsed as T | null;
+  let parsed: T | null = null;
   try {
-    parsed = parseMergedFile(JSON.parse(fs.readFileSync(file, "utf8")), { key, writtenAt: new Date(st.mtimeMs).toISOString(), stale: false });
+    parsed = parse(JSON.parse(fs.readFileSync(file, "utf8")), new Date(st.mtimeMs).toISOString());
   } catch {
     parsed = null;
   }
-  mergedCache.delete(file);
-  mergedCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, parsed });
-  while (mergedCache.size > MERGED_CACHE_MAX) mergedCache.delete(mergedCache.keys().next().value as string);
+  courseFileCache.delete(file);
+  courseFileCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, parsed });
+  while (courseFileCache.size > COURSE_FILE_CACHE_MAX) courseFileCache.delete(courseFileCache.keys().next().value as string);
   return parsed;
 }
+
+/** The merged file, picked. `stale` in the result is always false here: it depends on the attempt, not the file. */
+const readMerged = (file: string, key: string): MergedResponse | null =>
+  readCourseFile(file, (value, writtenAt) => parseMergedFile(value, { key, writtenAt, stale: false }));
+
+const readFinal = (file: string, key: string): FinalResponse | null =>
+  readCourseFile(file, (value, writtenAt) => parseFinalFile(value, { key, writtenAt, stale: false }));
 
 /** The merged file of a course with its stale flag against the newest attempt's start. */
 function mergedFor(root: string, id: string, key: string, marker: Marker | null, rows: LedgerRow[]): MergedResponse | null {
@@ -423,6 +433,21 @@ export function loadMerged(root: string, id: string, key: string, opts?: ServerO
   if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
   const merged = mergedFor(root, id, key, readMarkers(root, id).find((m) => m.key === key) ?? null, readLedger(ledgerPath(root, id)).rows.filter((r) => r.key === key));
   return merged === null ? MERGED_NOT_READY() : { ok: true, merged };
+}
+
+/** The final file of a course with its stale flag against the newest attempt's start (the merged rule). */
+function finalFor(root: string, id: string, key: string, marker: Marker | null, rows: LedgerRow[]): FinalResponse | null {
+  const final = readFinal(finalCoursePath(root, id, key), key);
+  if (final === null) return null;
+  return { ...final, stale: writtenBeforeAttempt(Date.parse(final.writtenAt), attemptStartOf(marker, rows)) };
+}
+
+/** The final course of a listed run's course. 404 "final course not ready" for a missing, linked, unreadable or unparsable file. */
+export function loadFinal(root: string, id: string, key: string, opts?: ServerOpts): { ok: true; final: FinalResponse } | Failure {
+  if (!isValidCourseKey(key)) return fail(400, "invalid course key");
+  if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
+  const final = finalFor(root, id, key, readMarkers(root, id).find((m) => m.key === key) ?? null, readLedger(ledgerPath(root, id)).rows.filter((r) => r.key === key));
+  return final === null ? FINAL_NOT_READY() : { ok: true, final };
 }
 
 // ---- one course's drill-down ------------------------------------------------------------------
@@ -460,10 +485,12 @@ export function loadCourseDetail(root: string, id: string, key: string, opts?: S
   const attempt = attemptFor(key, markers, ledger);
   const logFile = attempt >= 1 ? logPath(root, id, key, attempt) : null;
   const merged = mergedFor(root, id, key, markers.find((m) => m.key === key) ?? null, ledger.rows.filter((r) => r.key === key));
+  const final = finalFor(root, id, key, markers.find((m) => m.key === key) ?? null, ledger.rows.filter((r) => r.key === key));
   const course = buildCourseDetail({
     runId: id, live, run, key, name: timing?.name ?? null, state: wl.get(key)?.state ?? null, marker: markers.find((m) => m.key === key) ?? null,
     driverAlive: live, rows: ledger.rows, timing, holeFiles: listHoles(root, id, key), qc, hasLog: logFile !== null && isRealFile(logFile),
-    merge: merged === null ? null : { writtenAt: merged.writtenAt, stale: merged.stale, counts: merged.counts }, now: c.now(), redact: hideOwn,
+    merge: merged === null ? null : { writtenAt: merged.writtenAt, stale: merged.stale, counts: merged.counts },
+    final: final === null ? null : { writtenAt: final.writtenAt, stale: final.stale, counts: final.counts, unowned: final.unowned, cleanup: final.cleanup }, now: c.now(), redact: hideOwn,
     resumable: run !== null && blockerFor(root, id, run, opts ?? {}, c.env, c.now()) === null,
   });
   return { ok: true, course };

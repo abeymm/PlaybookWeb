@@ -28,7 +28,7 @@ function toRings(raw: unknown): LngLat[][] | null {
   return [outer, ...raw.slice(1).flatMap((r) => { const ring = toRing(r); return ring ? [ring] : []; })];
 }
 
-const unit = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
+export const unit = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
 
 function confidenceOf(conf: unknown, i: number): { labeler: number | null; specialist: number | null } {
   const c = Array.isArray(conf) ? conf[i] : undefined;

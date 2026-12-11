@@ -108,10 +108,10 @@ export function parseHoleParam(value: string | null, built: number[]): number | 
 }
 
 /**
- * Map data for the merged view: the merged shapes plus the CURRENT hole's centerline. The camera is the current hole's own
+ * Map data for a course-level view (merged or final): the course shapes plus the CURRENT hole's centerline. The camera is the current hole's own
  * bbox (the merged bbox only while there is no hole), so a hole change moves the camera and nothing refetches the merged set.
  */
-export function mergedToMapData(merged: MergedResponse, hole: HoleResponse | null): HoleMapData {
+export function mergedToMapData(merged: Pick<MergedResponse, "key" | "polygons" | "bbox">, hole: HoleResponse | null): HoleMapData {
   // `hole: 0` keeps the shape ids the same for every hole.
   const base = holeToMapData({ ...(hole ?? EMPTY_HOLE), hole: 0, key: merged.key, polygons: merged.polygons });
   return { ...base, bbox: hole?.bbox ?? merged.bbox };

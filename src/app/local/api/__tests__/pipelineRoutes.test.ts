@@ -4,6 +4,7 @@ import { GET as boardGET } from "../pipeline/board/route";
 import { GET as logGET } from "../pipeline/log/route";
 import { GET as holeGET } from "../pipeline/hole/route";
 import { GET as mergedGET } from "../pipeline/merged/route";
+import { GET as finalGET } from "../pipeline/final/route";
 import { GET as courseGET } from "../pipeline/course/route";
 import { resetPipelineCaches } from "@/lib/localflow/pipeline/server";
 import { K1, K2, K3, makeRun, tempRoot, runFileJson, ledgerRow, marker, V1 } from "@/lib/localflow/pipeline/__tests__/helpers";
@@ -23,6 +24,7 @@ describe("every pipeline handler is gated", () => {
     expect((await holeGET(get(q({ run: "a", key: K1, n: "1" })))).status).toBe(404);
     expect((await courseGET(get(q({ run: "a", key: K1 })))).status).toBe(404);
     expect((await mergedGET(get(q({ run: "a", key: K1 })))).status).toBe(404);
+    expect((await finalGET(get(q({ run: "a", key: K1 })))).status).toBe(404);
   });
   it("403 for a foreign host", async () => {
     vi.stubEnv("NODE_ENV", "development");
@@ -32,6 +34,7 @@ describe("every pipeline handler is gated", () => {
     expect((await holeGET(get(q({ run: "a", key: K1, n: "1" }), "evil.example"))).status).toBe(403);
     expect((await courseGET(get(q({ run: "a", key: K1 }), "evil.example"))).status).toBe(403);
     expect((await mergedGET(get(q({ run: "a", key: K1 }), "evil.example"))).status).toBe(403);
+    expect((await finalGET(get(q({ run: "a", key: K1 }), "evil.example"))).status).toBe(403);
   });
 });
 
@@ -55,6 +58,7 @@ describe("with a root", () => {
     expect((await logGET(get(q({ run: "grp/a", key: K1 })))).status).toBe(503);
     expect((await holeGET(get(q({ run: "grp/a", key: K1, n: "1" })))).status).toBe(503);
     expect((await mergedGET(get(q({ run: "grp/a", key: K1 })))).status).toBe(503);
+    expect((await finalGET(get(q({ run: "grp/a", key: K1 })))).status).toBe(503);
   });
   it("runs: lists the run, no vendor id, no-store", async () => {
     const res = await runsGET(get());
@@ -142,6 +146,47 @@ describe("with a root", () => {
     for (const run of ["../x", "/etc", "a/b/c", "", "grp/../x"]) expect((await mergedGET(get(q({ run, key: K1 })))).status, run).toBe(400);
     expect((await mergedGET(get(q({ key: K1 })))).status).toBe(400);
     expect((await mergedGET(get(q({ run: "nope", key: K1 })))).status).toBe(404);
+  });
+  it("final: happy path, picked fields, no-store", async () => {
+    const pts = [{ lat: 37.0, lng: -122.0 }, { lat: 37.0, lng: -121.99 }, { lat: 37.01, lng: -121.99 }];
+    const file = [{ features: [{ osmId: "f1", tags: { golf: "green" }, coordinates: pts }], holes: [{ holeNumber: 1, featureIds: [] }], generator: { relevance: { limitM: 50, dropped: { tree: 1 }, treesCut: 0, lines: 0 } } }];
+    makeRun(root, "grp/a", { files: { [`runs/${K1}/cache/${K1}.json`]: JSON.stringify(file) } });
+    const res = await finalGET(get(q({ run: "grp/a", key: K1 })));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = await res.json();
+    expect(body).toMatchObject({ key: K1, counts: { green: 1 }, unowned: 1, cleanup: { limitM: 50, dropped: { tree: 1 }, treesCut: 0, lines: 0 } });
+    expect(body.polygons).toHaveLength(1);
+  });
+  it("final: never returns an id field or an unknown field", async () => {
+    const M = "LEAK-MARKER";
+    const pts = [{ lat: 37.0, lng: -122.0 }, { lat: 37.0, lng: -121.99 }, { lat: 37.01, lng: -121.99 }];
+    const file = [{
+      osmId: M, id: M, apiCourseId: M, extraCourse: M,
+      features: [{ osmId: M, id: M, teeId: M, golfapiId: M, extra: M, tags: { golf: "green", name: M }, coordinates: pts, centroid: { lat: 37, lng: -122 } }],
+      holes: [{ holeNumber: 1, id: M, osmId: M, courseId: M, centerlineId: M, featureIds: [], extraHole: M }],
+      generator: { source: M, relevance: { limitM: 50, dropped: { tree: 1, [M]: 2 }, treesCut: 0, lines: 0, extra: M } },
+    }];
+    makeRun(root, "grp/a", { files: { [`runs/${K1}/cache/${K1}.json`]: JSON.stringify(file) } });
+    const res = await finalGET(get(q({ run: "grp/a", key: K1 })));
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(await res.json())).not.toContain(M);
+    const course = await courseGET(get(q({ run: "grp/a", key: K1 })));
+    expect(JSON.stringify(await course.json())).not.toContain(M);
+  });
+  it("final: 404 not ready for a missing or truncated file (not 500)", async () => {
+    const res = await finalGET(get(q({ run: "grp/a", key: K1 })));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "final course not ready" });
+    makeRun(root, "grp/a", { files: { [`runs/${K1}/cache/${K1}.json`]: '[{"features": [{"os' } });
+    expect((await finalGET(get(q({ run: "grp/a", key: K1 })))).status).toBe(404);
+  });
+  it("final: 400 for a bad key or run shape; 404 for an unlisted run", async () => {
+    expect((await finalGET(get(q({ run: "grp/a", key: "../x" })))).status).toBe(400);
+    expect((await finalGET(get(q({ run: "grp/a" })))).status).toBe(400);
+    for (const run of ["../x", "/etc", "a/b/c", "", "grp/../x"]) expect((await finalGET(get(q({ run, key: K1 })))).status, run).toBe(400);
+    expect((await finalGET(get(q({ key: K1 })))).status).toBe(400);
+    expect((await finalGET(get(q({ run: "nope", key: K1 })))).status).toBe(404);
   });
   it("hole: 400 for a bad key, run shape or n; 404 for an unlisted run", async () => {
     expect((await holeGET(get(q({ run: "grp/a", key: "../x", n: "1" })))).status).toBe(400);
