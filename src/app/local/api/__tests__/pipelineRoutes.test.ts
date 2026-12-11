@@ -3,6 +3,7 @@ import { GET as runsGET } from "../pipeline/runs/route";
 import { GET as boardGET } from "../pipeline/board/route";
 import { GET as logGET } from "../pipeline/log/route";
 import { GET as holeGET } from "../pipeline/hole/route";
+import { GET as mergedGET } from "../pipeline/merged/route";
 import { GET as courseGET } from "../pipeline/course/route";
 import { resetPipelineCaches } from "@/lib/localflow/pipeline/server";
 import { K1, K2, K3, makeRun, tempRoot, runFileJson, ledgerRow, marker, V1 } from "@/lib/localflow/pipeline/__tests__/helpers";
@@ -21,6 +22,7 @@ describe("every pipeline handler is gated", () => {
     expect((await logGET(get(q({ run: "a", key: K1 })))).status).toBe(404);
     expect((await holeGET(get(q({ run: "a", key: K1, n: "1" })))).status).toBe(404);
     expect((await courseGET(get(q({ run: "a", key: K1 })))).status).toBe(404);
+    expect((await mergedGET(get(q({ run: "a", key: K1 })))).status).toBe(404);
   });
   it("403 for a foreign host", async () => {
     vi.stubEnv("NODE_ENV", "development");
@@ -29,6 +31,7 @@ describe("every pipeline handler is gated", () => {
     expect((await logGET(get(q({ run: "a", key: K1 }), "evil.example"))).status).toBe(403);
     expect((await holeGET(get(q({ run: "a", key: K1, n: "1" }), "evil.example"))).status).toBe(403);
     expect((await courseGET(get(q({ run: "a", key: K1 }), "evil.example"))).status).toBe(403);
+    expect((await mergedGET(get(q({ run: "a", key: K1 }), "evil.example"))).status).toBe(403);
   });
 });
 
@@ -51,6 +54,7 @@ describe("with a root", () => {
     expect((await boardGET(get(q({ run: "grp/a" })))).status).toBe(503);
     expect((await logGET(get(q({ run: "grp/a", key: K1 })))).status).toBe(503);
     expect((await holeGET(get(q({ run: "grp/a", key: K1, n: "1" })))).status).toBe(503);
+    expect((await mergedGET(get(q({ run: "grp/a", key: K1 })))).status).toBe(503);
   });
   it("runs: lists the run, no vendor id, no-store", async () => {
     const res = await runsGET(get());
@@ -113,6 +117,31 @@ describe("with a root", () => {
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ error: "hole not ready" });
     }
+  });
+  it("merged: happy path, picked fields, no-store, no vendor id", async () => {
+    const ring = [[37.0, -122.0], [37.0, -121.99], [37.01, -121.99]];
+    makeRun(root, "grp/a", { files: { [`runs/${K1}/course_nosam.json`]: JSON.stringify({ merged: { green: [[ring]] }, counts: { green: { raw: 2, merged: 1 } }, imagery: [{ kind: "naip" }], golfapiId: V1 }) } });
+    const res = await mergedGET(get(q({ run: "grp/a", key: K1 })));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = await res.json();
+    expect(body).toMatchObject({ key: K1, stale: false, counts: { green: { raw: 2, merged: 1 } } });
+    expect(body.polygons).toHaveLength(1);
+    expect(JSON.stringify(body)).not.toMatch(/imagery|golfapiId|FAKE-/);
+  });
+  it("merged: 404 not ready for a missing or truncated file (not 500)", async () => {
+    const res = await mergedGET(get(q({ run: "grp/a", key: K1 })));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "merged shapes not ready" });
+    makeRun(root, "grp/a", { files: { [`runs/${K1}/course_nosam.json`]: '{"merged": {"gr' } });
+    expect((await mergedGET(get(q({ run: "grp/a", key: K1 })))).status).toBe(404);
+  });
+  it("merged: 400 for a bad key or run shape; 404 for an unlisted run", async () => {
+    expect((await mergedGET(get(q({ run: "grp/a", key: "../x" })))).status).toBe(400);
+    expect((await mergedGET(get(q({ run: "grp/a" })))).status).toBe(400);
+    for (const run of ["../x", "/etc", "a/b/c", "", "grp/../x"]) expect((await mergedGET(get(q({ run, key: K1 })))).status, run).toBe(400);
+    expect((await mergedGET(get(q({ key: K1 })))).status).toBe(400);
+    expect((await mergedGET(get(q({ run: "nope", key: K1 })))).status).toBe(404);
   });
   it("hole: 400 for a bad key, run shape or n; 404 for an unlisted run", async () => {
     expect((await holeGET(get(q({ run: "grp/a", key: "../x", n: "1" })))).status).toBe(400);

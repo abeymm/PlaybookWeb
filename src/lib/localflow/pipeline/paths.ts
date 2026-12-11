@@ -2,7 +2,7 @@
 //
 //   <root>/<id>/state/run.json | ledger.jsonl | running/<key>.json     (id = 1 or 2 folder names)
 //   <root>/<id>/logs/<key>.attempt<N>.log
-//   <root>/<id>/runs/<key>/timing.json | qc.json | holes/NN.json   (NN = two digits, hole 1..99)
+//   <root>/<id>/runs/<key>/timing.json | qc.json | course_nosam.json | holes/NN.json   (NN = two digits, hole 1..99)
 // Path building only (the server decides what is read or written). The browser never sends a folder path, only an id the server listed.
 
 import path from "node:path";
@@ -57,6 +57,8 @@ export function courseDir(root: string, id: string, key: string): string {
   assertKey(key);
   return path.join(runDir(root, id), "runs", key);
 }
+/** `<run>/runs/<key>/course_nosam.json`: the merged-across-holes file the generate step writes. */
+export const courseNosamPath = (root: string, id: string, key: string): string => path.join(courseDir(root, id, key), "course_nosam.json");
 export const timingPath = (root: string, id: string, key: string): string => path.join(courseDir(root, id, key), "timing.json");
 /** `<run>/runs/<key>/qc.json`: the quality-check file. */
 export const qcFilePath = (root: string, id: string, key: string): string => path.join(courseDir(root, id, key), "qc.json");

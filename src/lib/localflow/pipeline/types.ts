@@ -258,6 +258,25 @@ export interface HoleResponse {
   timings: Record<string, number>;
 }
 
+/** Shapes of one class counted over all hole windows (`raw`) and after the merge across holes (`merged`). */
+export interface MergeCount {
+  raw: number;
+  merged: number;
+}
+
+/** The shapes after the merge across holes, from `runs/<key>/course_nosam.json`. Picked fields only; never the whole file. */
+export interface MergedResponse {
+  key: string;
+  /** When the merged file was written, ISO 8601. */
+  writtenAt: string;
+  /** True when the file was written before the start of the course's newest attempt. */
+  stale: boolean;
+  polygons: HolePolygon[];
+  /** [[west, south], [east, north]] over all merged shapes; null with no shapes. */
+  bbox: [LngLatPair, LngLatPair] | null;
+  counts: Record<string, MergeCount>;
+}
+
 /** One ledger row of this course, newest first. A skip row has attempt 0 and status "skipped". */
 export interface AttemptRow {
   attempt: number;
@@ -315,6 +334,8 @@ export interface CourseDetailResponse {
   qc: CourseQc | null;
   /** True when an attempt log exists (the log route serves its tail). */
   hasLog: boolean;
+  /** The merge across holes; null when there is no readable merged file. */
+  merge: { writtenAt: string; stale: boolean; counts: Record<string, MergeCount> } | null;
   generatedAt: string;
 }
 

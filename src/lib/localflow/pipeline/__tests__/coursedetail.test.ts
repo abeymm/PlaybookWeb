@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { attemptRows, buildCourseDetail, pickQc, type CourseFacts } from "../coursedetail";
+import { attemptRows, attemptStartOf, buildCourseDetail, pickQc, writtenBeforeAttempt, type CourseFacts } from "../coursedetail";
 import { parseRunFile } from "../runfile";
 import { parseTiming } from "../stages";
 import type { LedgerRow } from "../ledger";
@@ -18,10 +18,31 @@ const marker = (over: Record<string, unknown> = {}) => ({ key: K1, attempt: 1, s
 function facts(over: Partial<CourseFacts> = {}): CourseFacts {
   return {
     runId: "grp/a", live: true, run: run(), key: K1, name: "Some Golf Links", state: "NV", marker: null, driverAlive: true,
-    rows: [], timing: null, holeFiles: [], qc: null, hasLog: false, now: NOW, redact: hide, resumable: true, ...over,
+    rows: [], timing: null, holeFiles: [], qc: null, hasLog: false, merge: null, now: NOW, redact: hide, resumable: true, ...over,
   };
 }
 const ms = (t: string): number => Date.parse(t);
+
+describe("attemptStartOf and writtenBeforeAttempt", () => {
+  it("the running marker's start wins, else the newest ledger row that has a start", () => {
+    expect(attemptStartOf(marker({ started: T2 }), [row({ started: T0 })])).toBe(T2);
+    expect(attemptStartOf(null, [row({ started: T0 }), row({ started: T1 })])).toBe(T1);
+    expect(attemptStartOf(null, [row({ started: T0 }), row({ started: null })])).toBe(T0);
+    expect(attemptStartOf(null, [])).toBeNull();
+  });
+  it("uses the hole 'done' rule: a file is older only when written before the start; unknown start is never older", () => {
+    expect(writtenBeforeAttempt(ms(T1) - 1, T1)).toBe(true);
+    expect(writtenBeforeAttempt(ms(T1), T1)).toBe(false);
+    expect(writtenBeforeAttempt(ms(T1) + 1, T1)).toBe(false);
+    expect(writtenBeforeAttempt(0, null)).toBe(false);
+    expect(writtenBeforeAttempt(0, "not a time")).toBe(false);
+  });
+  it("buildCourseDetail passes the merge facts through", () => {
+    const merge = { writtenAt: T1, stale: true, counts: { green: { raw: 2, merged: 1 } } };
+    expect(buildCourseDetail(facts({ merge })).merge).toEqual(merge);
+    expect(buildCourseDetail(facts()).merge).toBeNull();
+  });
+});
 
 describe("attemptRows", () => {
   it("newest first, with thisStart and redacted failureClass", () => {

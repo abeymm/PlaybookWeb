@@ -4,6 +4,9 @@ import type { HoleProgress } from "./types";
 
 const HOLE_FILE = /^(\d{2})\.json$/;
 
+/** True when a file written at `mtimeMs` was written during the attempt that started at `attemptStartedMs`. */
+export const writtenDuringAttempt = (mtimeMs: number, attemptStartedMs: number): boolean => mtimeMs >= attemptStartedMs;
+
 /** Split hole files into `done` (mtime at/after the attempt start) and `kept` (older), both sorted. */
 export function holeProgress(entries: { name: string; mtimeMs: number }[], attemptStartedMs: number, expected: number | null): HoleProgress {
   const done: HoleStamp[] = [];
@@ -11,7 +14,7 @@ export function holeProgress(entries: { name: string; mtimeMs: number }[], attem
   for (const e of entries) {
     const m = HOLE_FILE.exec(e.name);
     if (!m || Number(m[1]) < 1) continue;
-    (e.mtimeMs >= attemptStartedMs ? done : kept).push({ hole: Number(m[1]), mtimeMs: e.mtimeMs });
+    (writtenDuringAttempt(e.mtimeMs, attemptStartedMs) ? done : kept).push({ hole: Number(m[1]), mtimeMs: e.mtimeMs });
   }
   const asc = (a: number, b: number): number => a - b;
   return {

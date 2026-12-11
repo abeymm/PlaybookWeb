@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toPolygonFC, centerlineFC } from "@/app/admin/courses/[osmId]/_components/mapdata";
-import type { HoleProgress, HoleResponse } from "../types";
-import { builtHoles, holeFetchKey, parseHoleParam, stepHole, holeToMapData, lowestConfidence, nextFailedTick, pickHoleToShow, STYLED_CLASSES } from "../holemap";
+import type { HoleProgress, HoleResponse, MergedResponse } from "../types";
+import { builtHoles, holeFetchKey, parseHoleParam, stepHole, holeToMapData, lowestConfidence, nextFailedTick, pickHoleToShow, STYLED_CLASSES, mergedToMapData, mergedFetchKey } from "../holemap";
 
 const RING: [number, number][] = [[-100, 40], [-100.001, 40], [-100.001, 40.001], [-100, 40]];
 const HOLE_RING: [number, number][] = [[-100.0002, 40.0002], [-100.0004, 40.0002], [-100.0004, 40.0004], [-100.0002, 40.0002]];
@@ -187,5 +187,55 @@ describe("parseHoleParam", () => {
   });
   it("rejects junk, zero, 100, not built and null", () => {
     for (const v of ["abc", "0", "100", "5", "1.5", "", "-1", "1e1", null]) expect(parseHoleParam(v, built)).toBeNull();
+  });
+});
+
+describe("mergedToMapData", () => {
+  const merged = (over: Partial<MergedResponse> = {}): MergedResponse => ({
+    key: "k", writtenAt: "2026-12-10T00:00:00Z", stale: false, polygons: [poly("green"), poly("bunker"), poly("mystery")],
+    bbox: [[-101, 39], [-99, 41]], counts: {}, ...over,
+  });
+  const HOLE_BBOX: [[number, number], [number, number]] = [[-100.5, 40], [-100.4, 40.1]];
+  const CL: [number, number][] = [[-100.5, 40], [-100.4, 40.1]];
+
+  it("draws the merged polygons and the current hole's centerline, camera = the hole's bbox", () => {
+    const md = mergedToMapData(merged(), hole({ centerline: CL, bbox: HOLE_BBOX, polygons: [poly("tee")] }));
+    expect(md.polygonFC.features.map((f) => f.properties?.cls)).toEqual(["green", "bunker"]);
+    expect(md.centerlineFC.features).toHaveLength(1);
+    expect(md.bbox).toEqual(HOLE_BBOX);
+    expect(md.unstyled).toEqual([{ cls: "mystery", count: 1 }]);
+  });
+  it("does not draw the raw hole's own polygons", () => {
+    const md = mergedToMapData(merged({ polygons: [] }), hole({ polygons: [poly("green")], bbox: HOLE_BBOX }));
+    expect(md.polygonFC.features).toEqual([]);
+  });
+  it("the polygons are the same for every hole; only the camera and centerline change", () => {
+    const m = merged();
+    const a = mergedToMapData(m, hole({ hole: 1, centerline: CL, bbox: HOLE_BBOX }));
+    const b = mergedToMapData(m, hole({ hole: 2, centerline: [], bbox: [[-100.3, 40.2], [-100.2, 40.3]] }));
+    expect(b.polygonFC).toEqual(a.polygonFC);
+    expect(b.bbox).not.toEqual(a.bbox);
+    expect(b.centerlineFC.features).toEqual([]);
+  });
+  it("falls back to the merged bbox without a hole or a hole bbox", () => {
+    expect(mergedToMapData(merged(), null).bbox).toEqual([[-101, 39], [-99, 41]]);
+    expect(mergedToMapData(merged(), null).centerlineFC.features).toEqual([]);
+    expect(mergedToMapData(merged(), hole({ bbox: null })).bbox).toEqual([[-101, 39], [-99, 41]]);
+  });
+});
+
+describe("mergedFetchKey", () => {
+  it("changes with run, key or writtenAt only", () => {
+    const base = mergedFetchKey("r", "k", "t1");
+    expect(mergedFetchKey("r", "k", "t1")).toBe(base);
+    for (const k of [mergedFetchKey("r2", "k", "t1"), mergedFetchKey("r", "k2", "t1"), mergedFetchKey("r", "k", "t2")]) expect(k).not.toBe(base);
+  });
+  it("does not mix up fields that contain the separator", () => {
+    expect(mergedFetchKey("a|b", "c", "d", null)).not.toBe(mergedFetchKey("a", "b|c", "d", null));
+  });
+  it("a retry tick changes the key; a null tick is the plain key", () => {
+    expect(mergedFetchKey("r", "k", "t1", null)).toBe(mergedFetchKey("r", "k", "t1"));
+    expect(mergedFetchKey("r", "k", "t1", "p1")).not.toBe(mergedFetchKey("r", "k", "t1", null));
+    expect(mergedFetchKey("r", "k", "t1", "p2")).not.toBe(mergedFetchKey("r", "k", "t1", "p1"));
   });
 });

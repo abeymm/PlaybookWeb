@@ -2,7 +2,7 @@
 // Picked fields only; nothing read from disk is spread or passed through. Free text goes through the `redact` callbacks.
 
 import { buildBoard, isInterrupted, startedAtOrAfter } from "./lanes";
-import { holeProgress } from "./holes";
+import { holeProgress, writtenDuringAttempt } from "./holes";
 import type { LedgerRow } from "./ledger";
 import { safeToken } from "./redact";
 import type { Marker, RunFile } from "./runfile";
@@ -111,6 +111,8 @@ export interface CourseFacts {
   holeFiles: { name: string; mtimeMs: number }[];
   qc: CourseQc | null;
   hasLog: boolean;
+  /** The merged file's time, stale flag and counts; null when there is no readable merged file. */
+  merge: CourseDetailResponse["merge"];
   /** Epoch milliseconds. */
   now: number;
   /** Hides vendor ids in `failureClass` text that is not a plain token; returns null to withhold (own id unknown). */
@@ -140,6 +142,17 @@ function stageStrip(f: CourseFacts, attemptStart: string | null): StageCell[] {
   return running ? cells : cells.map((c) => (c.state === "running" ? { ...c, state: "waiting" } : c));
 }
 
+/** Start of the course's newest attempt: the running marker's, else the newest ledger row's that has one (`rows` = this course's rows). */
+export function attemptStartOf(marker: Marker | null, rows: LedgerRow[]): string | null {
+  return marker?.started ?? [...rows].reverse().find((r) => r.started !== null)?.started ?? null;
+}
+
+/** True when a file written at `mtimeMs` predates the newest attempt (the rule of the hole `kept` list); false when the start is unknown. */
+export function writtenBeforeAttempt(mtimeMs: number, attemptStart: string | null): boolean {
+  const start = attemptStart === null ? Number.NaN : Date.parse(attemptStart);
+  return Number.isFinite(start) && !writtenDuringAttempt(mtimeMs, start);
+}
+
 /** The board's row is the last written; a skip row (attempt 0) has no attempt. */
 const headerAttempt = (last: AttemptRow | undefined): number | null => (last !== undefined && last.attempt >= 1 ? last.attempt : null);
 
@@ -148,12 +161,12 @@ export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
   const rows = f.rows.filter((r) => r.key === f.key);
   const attempts = attemptRows(rows, { startedAt: f.run?.startedAt ?? null, redact: f.redact });
   const { lane, stalled } = laneOf(f, rows);
-  const attemptStart = f.marker?.started ?? attempts.find((a) => a.startedAt !== null)?.startedAt ?? null;
+  const attemptStart = attemptStartOf(f.marker, rows);
   const startMs = attemptStart === null || !Number.isFinite(Date.parse(attemptStart)) ? Number.POSITIVE_INFINITY : Date.parse(attemptStart);
   return {
     run: { id: f.runId, live: f.live, hasRunFile: f.run !== null, resumable: f.resumable }, key: f.key, name: f.name, state: f.state, lane, stalled,
     attempt: f.marker ? f.marker.attempt : headerAttempt(attempts[0]), runningSince: f.marker?.started ?? null, attempts,
     stages: stageStrip(f, attemptStart), holes: holeProgress(f.holeFiles, startMs, f.timing?.holes ?? null), qc: f.qc,
-    hasLog: f.hasLog, generatedAt: new Date(f.now).toISOString(),
+    hasLog: f.hasLog, merge: f.merge, generatedAt: new Date(f.now).toISOString(),
   };
 }

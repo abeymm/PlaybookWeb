@@ -4,7 +4,7 @@
 import { ALL_CLASSES } from "@/lib/coursedata/featureTags";
 import type { Bbox } from "@/lib/coursedata/geo";
 import type { FeatureClass } from "@/lib/coursedata/types";
-import type { HoleProgress, HoleResponse } from "./types";
+import type { HoleProgress, HoleResponse, MergedResponse } from "./types";
 
 /** Classes the map has a style for. Anything else is listed as text, never drawn. */
 export const STYLED_CLASSES: ReadonlySet<FeatureClass> = new Set(ALL_CLASSES);
@@ -106,3 +106,19 @@ export function parseHoleParam(value: string | null, built: number[]): number | 
   const n = Number(value);
   return built.includes(n) ? n : null;
 }
+
+/**
+ * Map data for the merged view: the merged shapes plus the CURRENT hole's centerline. The camera is the current hole's own
+ * bbox (the merged bbox only while there is no hole), so a hole change moves the camera and nothing refetches the merged set.
+ */
+export function mergedToMapData(merged: MergedResponse, hole: HoleResponse | null): HoleMapData {
+  // `hole: 0` keeps the shape ids the same for every hole.
+  const base = holeToMapData({ ...(hole ?? EMPTY_HOLE), hole: 0, key: merged.key, polygons: merged.polygons });
+  return { ...base, bbox: hole?.bbox ?? merged.bbox };
+}
+
+/** The key of one merged fetch: it runs once per run, course and merged file write time, and again at each retry tick (see `nextFailedTick`). */
+export const mergedFetchKey = (run: string, key: string, writtenAt: string, failedTick: string | null = null): string =>
+  JSON.stringify(failedTick === null ? [run, key, writtenAt] : [run, key, writtenAt, failedTick]);
+
+const EMPTY_HOLE: HoleResponse = { key: "", hole: 0, writtenAt: "", polygons: [], centerline: [], centerlineSource: null, bbox: null, classCounts: {}, timings: {} };

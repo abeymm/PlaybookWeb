@@ -5,7 +5,7 @@
 import { bboxOfLngLats, latLngPairToLngLat, latLngRingToLngLats, type LngLat } from "@/lib/coursedata/geo";
 import type { HolePolygon, HoleResponse, LngLatPair } from "./types";
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The converted point when `p` is a [lat, lng] pair with latitude in [-90, 90] and longitude in [-180, 180]. */
 function validPoint(p: unknown): LngLat | null {
@@ -35,7 +35,7 @@ function confidenceOf(conf: unknown, i: number): { labeler: number | null; speci
   return isObj(c) ? { labeler: unit(c.labeler), specialist: unit(c.specialist) } : { labeler: null, specialist: null };
 }
 
-function classPolygons(classes: Record<string, unknown>, confidence: unknown): HolePolygon[] {
+export function classPolygons(classes: Record<string, unknown>, confidence: unknown): HolePolygon[] {
   const conf = isObj(confidence) ? confidence : {};
   return Object.entries(classes).flatMap(([cls, list]) => {
     if (!Array.isArray(list)) return [];

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import path from "node:path";
-import { getRunsRoot, isValidRunId, runDir, runFilePath, ledgerPath, runningDir, markerPath, timingPath, qcFilePath, holesDir, holeFilePath, logPath } from "../paths";
+import { getRunsRoot, isValidRunId, runDir, runFilePath, ledgerPath, runningDir, markerPath, timingPath, qcFilePath, holesDir, holeFilePath, logPath, courseNosamPath } from "../paths";
 import { K1 } from "./helpers";
 
 describe("getRunsRoot", () => {
@@ -56,5 +56,15 @@ describe("holeFilePath", () => {
     expect(() => holeFilePath(root, "a", K1, "5" as unknown as number)).toThrow();
     expect(() => holeFilePath(root, "a", "../x", 1)).toThrow();
     expect(() => holeFilePath(root, "../x", K1, 1)).toThrow();
+  });
+});
+
+describe("courseNosamPath", () => {
+  it("is <courseDir>/course_nosam.json", () => {
+    expect(courseNosamPath("/r", "a/b", K1)).toBe(`/r/a/b/runs/${K1}/course_nosam.json`);
+  });
+  it("refuses a bad key or run id", () => {
+    expect(() => courseNosamPath("/r", "a", "../x")).toThrow();
+    expect(() => courseNosamPath("/r", "../a", K1)).toThrow();
   });
 });

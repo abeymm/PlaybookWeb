@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { listRuns, loadBoard, loadCourseDetail, loadHole, loadLogTail, resetPipelineCaches, type ServerOpts } from "../server";
+import { listRuns, loadBoard, loadCourseDetail, loadHole, loadLogTail, loadMerged, resetPipelineCaches, type ServerOpts } from "../server";
 import { K1, K2, K3, V1, V2, V3, LONG1, T0, T1, T2, makeRun, tempRoot, runFileJson, ledgerRow, marker, timingJson } from "./helpers";
 
 const NOW = Date.parse("2026-12-10T23:30:00+00:00");
@@ -346,6 +346,113 @@ describe("loadHole", () => {
   });
 });
 
+describe("loadMerged", () => {
+  const sq = (lat: number, lng: number): number[][] => [[lat, lng], [lat, lng + 0.001], [lat + 0.001, lng + 0.001], [lat + 0.001, lng]];
+  const mergedJson = {
+    courseKey: "x", holes: { "1": {} }, secretThing: "x", imagery: [{ kind: "naip" }],
+    merged: { green: [[sq(37.0, -122.0)]] }, counts: { green: { raw: 3, merged: 1 } },
+  };
+  const REL = `runs/${K1}/course_nosam.json`;
+  const mk = (files: Record<string, string> = { [REL]: JSON.stringify(mergedJson) }, over: Parameters<typeof makeRun>[2] = {}) =>
+    makeRun(root, "a", { run: runFileJson(), ledger: [ledgerRow(K1)], files, ...over });
+  const setTime = (file: string, iso: string) => fs.utimesSync(file, new Date(iso), new Date(iso));
+  const ok = (r: ReturnType<typeof loadMerged>) => {
+    if (!r.ok) throw new Error(r.error);
+    return r.merged;
+  };
+
+  it("returns picked fields, the file's write time and the counts", () => {
+    const dir = mk();
+    setTime(path.join(dir, REL), "2026-12-10T23:30:00.000Z");
+    const m = ok(loadMerged(root, "a", K1, opts()));
+    expect(m).toMatchObject({ key: K1, writtenAt: "2026-12-10T23:30:00.000Z", counts: { green: { raw: 3, merged: 1 } } });
+    expect(m.polygons).toHaveLength(1);
+    expect(JSON.stringify(m)).not.toMatch(/secretThing|imagery|courseKey|FAKE-/);
+  });
+  it("404 merged shapes not ready for a missing file, bad JSON, wrong shape, a folder and a link", () => {
+    const dir = mk({ [`runs/${K2}/course_nosam.json`]: "not json", [`runs/${K3}/course_nosam.json`]: "[1]" });
+    const nr = { ok: false, status: 404, error: "merged shapes not ready" };
+    for (const k of [K1, K2, K3]) expect(loadMerged(root, "a", k, opts()), k).toEqual(nr);
+    const key4 = "44444444-4444-4444-8444-444444444444";
+    fs.mkdirSync(path.join(dir, "runs", key4, "course_nosam.json"), { recursive: true });
+    expect(loadMerged(root, "a", key4, opts())).toEqual(nr);
+    const target = path.join(dir, "elsewhere.json");
+    fs.writeFileSync(target, JSON.stringify(mergedJson));
+    fs.mkdirSync(path.join(dir, "runs", K1), { recursive: true });
+    fs.symlinkSync(target, path.join(dir, "runs", K1, "course_nosam.json"));
+    expect(loadMerged(root, "a", K1, opts())).toEqual(nr);
+  });
+  it("400 for a bad key, 404 for an unlisted run", () => {
+    mk();
+    expect(loadMerged(root, "a", "../x", opts())).toEqual({ ok: false, status: 400, error: "invalid course key" });
+    expect(loadMerged(root, "zz", K1, opts())).toEqual({ ok: false, status: 404, error: "no such run" });
+    expect(loadMerged(root, "../x", K1, opts())).toMatchObject({ ok: false, status: 404 });
+  });
+  it("stale is true when the file is older than the newest attempt start, else false", () => {
+    const dir = mk();
+    const file = path.join(dir, REL);
+    setTime(file, "2026-12-10T22:00:00.000Z"); // before T1 (23:10)
+    expect(ok(loadMerged(root, "a", K1, opts())).stale).toBe(true);
+    setTime(file, "2026-12-10T23:15:00.000Z"); // after T1
+    expect(ok(loadMerged(root, "a", K1, opts())).stale).toBe(false);
+  });
+  it("uses the running marker's start as the newest attempt start", () => {
+    const dir = mk(undefined, { markers: { [K1]: marker(K1, { attempt: 2, started: T2 }) } });
+    setTime(path.join(dir, REL), "2026-12-10T23:15:00.000Z"); // after T1, before T2
+    expect(ok(loadMerged(root, "a", K1, opts())).stale).toBe(true);
+  });
+  it("stale is false when no attempt start is known", () => {
+    const dir = mk(undefined, { ledger: [] });
+    setTime(path.join(dir, REL), "2000-01-01T00:00:00.000Z");
+    expect(ok(loadMerged(root, "a", K1, opts())).stale).toBe(false);
+  });
+  it("is served from the cache while mtime and size are unchanged, and re-read after a change", () => {
+    const dir = mk();
+    const file = path.join(dir, REL);
+    const read = vi.spyOn(fs, "readFileSync");
+    const reads = () => read.mock.calls.filter((c) => c[0] === file).length;
+    ok(loadMerged(root, "a", K1, opts()));
+    ok(loadMerged(root, "a", K1, opts()));
+    expect(reads()).toBe(1);
+    fs.writeFileSync(file, JSON.stringify({ ...mergedJson, merged: { bunker: [[sq(37.0, -122.0)]] } }));
+    expect(ok(loadMerged(root, "a", K1, opts())).polygons[0].cls).toBe("bunker");
+    expect(reads()).toBe(2);
+  });
+  it("an unusable file is read once while mtime and size are unchanged, and again after a change; a missing file is not cached", () => {
+    const dir = mk({ [REL]: "not json" });
+    const file = path.join(dir, REL);
+    const read = vi.spyOn(fs, "readFileSync");
+    const reads = () => read.mock.calls.filter((c) => c[0] === file).length;
+    const nr = { ok: false, status: 404, error: "merged shapes not ready" };
+    expect(loadMerged(root, "a", K1, opts())).toEqual(nr);
+    expect(loadMerged(root, "a", K1, opts())).toEqual(nr);
+    expect(loadCourseDetail(root, "a", K1, opts())).toMatchObject({ ok: true, course: { merge: null } });
+    expect(reads()).toBe(1);
+    fs.writeFileSync(file, JSON.stringify(mergedJson));
+    expect(ok(loadMerged(root, "a", K1, opts())).polygons).toHaveLength(1);
+    expect(reads()).toBe(2);
+    fs.writeFileSync(file, JSON.stringify({ other: 1 }));
+    expect(loadMerged(root, "a", K1, opts())).toEqual(nr);
+    expect(loadMerged(root, "a", K1, opts())).toEqual(nr);
+    expect(reads()).toBe(3);
+    fs.unlinkSync(file);
+    expect(loadMerged(root, "a", K1, opts())).toEqual(nr);
+    fs.writeFileSync(file, JSON.stringify(mergedJson));
+    expect(ok(loadMerged(root, "a", K1, opts())).polygons).toHaveLength(1);
+  });
+  it("keeps at most 4 files: the oldest is read again", () => {
+    const keys = [K1, K2, K3, "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"];
+    const dir = mk(Object.fromEntries(keys.map((k) => [`runs/${k}/course_nosam.json`, JSON.stringify(mergedJson)])));
+    const read = vi.spyOn(fs, "readFileSync");
+    const reads = (k: string) => read.mock.calls.filter((c) => c[0] === path.join(dir, "runs", k, "course_nosam.json")).length;
+    for (const k of keys) ok(loadMerged(root, "a", k, opts()));
+    for (const k of keys.slice(1)) ok(loadMerged(root, "a", k, opts()));
+    expect(keys.slice(1).map(reads)).toEqual([1, 1, 1, 1]);
+    ok(loadMerged(root, "a", K1, opts()));
+    expect(reads(K1)).toBe(2);
+  });
+});
+
 describe("loadCourseDetail", () => {
   const qcJson = {
     verdict: "ACCEPT-minor", counts: { perTier: { MINOR: 1, INFO: 1 } },
@@ -373,6 +480,20 @@ describe("loadCourseDetail", () => {
     expect(d.attempts[0]).toMatchObject({ status: "failed", failureClass: "boom <id hidden>", thisStart: true });
     expect(d.qc?.findings.map((f) => f.code)).toEqual(["B", "A"]);
     expect(d.qc?.findings[1]).toMatchObject({ hole: 5, evidence: "tee <id hidden> and <id hidden>" });
+  });
+  it("merge is null without a readable merged file, else its time, stale flag and counts only", () => {
+    const dir = mk();
+    expect(ok(loadCourseDetail(root, "a", K1, opts())).merge).toBeNull();
+    const file = path.join(dir, "runs", K1, "course_nosam.json");
+    const sq = [[37.0, -122.0], [37.0, -121.99], [37.01, -121.99]];
+    fs.writeFileSync(file, JSON.stringify({ merged: { green: [[sq]] }, counts: { green: { raw: 4, merged: 1 } }, secretThing: "x" }));
+    fs.utimesSync(file, new Date("2026-12-10T22:00:00.000Z"), new Date("2026-12-10T22:00:00.000Z"));
+    const d = ok(loadCourseDetail(root, "a", K1, opts()));
+    expect(d.merge).toEqual({ writtenAt: "2026-12-10T22:00:00.000Z", stale: true, counts: { green: { raw: 4, merged: 1 } } });
+    fs.utimesSync(file, new Date("2026-12-10T23:15:00.000Z"), new Date("2026-12-10T23:15:00.000Z"));
+    expect(ok(loadCourseDetail(root, "a", K1, opts())).merge?.stale).toBe(false);
+    fs.writeFileSync(file, "not json");
+    expect(ok(loadCourseDetail(root, "a", K1, opts())).merge).toBeNull();
   });
   it("no vendor id anywhere in the response", () => {
     mk();
