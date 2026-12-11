@@ -175,6 +175,9 @@ export interface RunControl {
   /** Why "Run the list" (plan, then start with a possibly changed work list) is not offered, in words for the screen;
    *  null when it is. Same checks as Resume except the work list hash. */
   startBlocked: string | null;
+  /** Why "Add courses" is not offered: the launch and path checks of startBlocked only (a live driver or a lock does
+   *  not block adding); null when it is offered. */
+  addBlocked: string | null;
   /** Courses a new start would run: pending, failed without a done mark (cut-off ones included), left markers. */
   unfinished: number;
   /** When the driver recorded its end, ISO 8601; null while alive, after a crash, or for older driver code. */
@@ -238,6 +241,53 @@ export interface ControlError extends ApiError {
   /** For a driver that ended right after a start: the end of its start log with ids and the secret hidden;
    *  null otherwise or when withheld. */
   detail: string | null;
+}
+
+/** Body of POST /local/api/pipeline/worklist. */
+export type WorklistRequest =
+  | { run: RunId; action: "search"; query: string; state?: string }
+  | { run: RunId; action: "add"; keys: string[] };
+
+/** One course found by name. No vendor id. */
+export interface SearchCourse {
+  key: string;
+  /** "club · course"; null when both are unknown. */
+  name: string | null;
+  /** "city, state"; null when both are unknown. */
+  place: string | null;
+  holes: number | null;
+  /** The course is already in the run's work list. */
+  inList: boolean;
+}
+
+/** Answer of action "search": at most 50 courses; `total` counts all matches. */
+export interface SearchResponse {
+  run: RunId;
+  total: number;
+  courses: SearchCourse[];
+}
+
+export interface AddedCourse {
+  key: string;
+  name: string | null;
+  place: string | null;
+  cls: "RUN" | "RUN-degraded";
+  flags: string[];
+}
+
+export interface NotAddedCourse {
+  key: string;
+  cls: "RUN" | "RUN-degraded" | "SKIP-needs-seed";
+  flags: string[];
+}
+
+/** Answer of action "add": `rows` = rows in the work list now; `already` = courses that were in the list. */
+export interface AddResponse {
+  run: RunId;
+  rows: number;
+  added: AddedCourse[];
+  already: number;
+  notAdded: NotAddedCourse[];
 }
 
 export interface BoardResponse {

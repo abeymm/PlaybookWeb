@@ -37,12 +37,12 @@ export function buildPlanSpec(l: LaunchRecord, checked: CheckedPaths): ResumeSpe
   return { command: checked.python, args: ["-B", "-u", checked.script, ...argv], cwd: checked.cwd };
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const count =(v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
 
 /** A name field: string (cleaned, cut, null when nothing is left) or null; undefined marks a wrong type. */
-function cleanName(v: unknown): string | null | undefined {
+export function cleanName(v: unknown): string | null | undefined {
   if (v === null) return null;
   if (typeof v !== "string") return undefined;
   const t = v.replace(CONTROL, "").slice(0, NAME_CHARS).trim();
@@ -75,7 +75,7 @@ export function parsePlanLine(stdout: string): PlanLine | null {
   return { sha: v.worklistSha256, rows, inScope, done, skipped, beyondLimit, toRun: entries as PlanEntry[] };
 }
 
-const joined = (a: string | null, b: string | null, sep: string): string | null => (a !== null && b !== null ? `${a}${sep}${b}` : (a ?? b));
+export const joined =(a: string | null, b: string | null, sep: string): string | null => (a !== null && b !== null ? `${a}${sep}${b}` : (a ?? b));
 
 /** How the last earlier try of a course ended: a leftover marker or an interrupted failure is cut off. */
 function lastOf(key: string, last: Map<string, LedgerRow>, markers: ReadonlySet<string>): PlanCourse["last"] {

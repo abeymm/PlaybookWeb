@@ -245,6 +245,21 @@ export function worklistPathOf(l: LaunchRecord): string | null {
   return typeof v === "string" ? v : null;
 }
 
+/** The recorded --db-dir value of a launch that parses, else null (it is optional in a recorded start). */
+export function dbDirOf(l: LaunchRecord): string | null {
+  const parsed = parseLaunchArgv(l.argv);
+  const v = typeof parsed === "string" ? undefined : parsed.driver.get("--db-dir");
+  return typeof v === "string" ? v : null;
+}
+
+const OWN_COLUMN_FLAGS = ["--id-col", "--key-col", "--class-col", "--shard-col"];
+
+/** True when the recorded start names its own work list columns (the work list tool reads the standard ones only). */
+export function usesOwnColumns(l: LaunchRecord): boolean {
+  const parsed = parseLaunchArgv(l.argv);
+  return typeof parsed !== "string" && OWN_COLUMN_FLAGS.some((f) => parsed.driver.has(f));
+}
+
 // ---- the command and its environment -----------------------------------------------------------
 
 export interface ResumeSpec {
@@ -335,16 +350,21 @@ function startBlockedOf(i: ControlStateInput): string | null {
   return i.startBlocker ?? null;
 }
 
+/** Why "Add courses" is not offered: the launch and path checks only (a live driver, an earlier process or a lock do not matter). */
+function addBlockedOf(i: ControlStateInput): string | null {
+  return i.hasRunFile ? (i.startBlocker ?? null) : "This run has no record of its start, so the console cannot start it again.";
+}
+
 const OLD_DRIVER_STOP = "This run was started by older driver code. Stop it in its terminal with Ctrl-C.";
 const NO_PAUSE = "This run was started by driver code that has no pause. Stop is available.";
 const NO_RUN_FILE = "This run has no record of its start, so the console cannot start it again.";
 
 /** Work out the RunControl of a run from facts only. */
 export function controlState(i: ControlStateInput): RunControl {
-  return { ...controlBase(i), startBlocked: startBlockedOf(i) };
+  return { ...controlBase(i), startBlocked: startBlockedOf(i), addBlocked: addBlockedOf(i) };
 }
 
-function controlBase(i: ControlStateInput): Omit<RunControl, "startBlocked"> {
+function controlBase(i: ControlStateInput): Omit<RunControl, "startBlocked" | "addBlocked"> {
   if (!i.hasRunFile) {
     return { phase: "unknown", canStop: false, stopBlocked: null, canPause: false, pauseBlocked: null, resumable: false, canResume: false, resumeBlocked: NO_RUN_FILE, resumeWait: null, unfinished: i.unfinished, endedAt: null };
   }

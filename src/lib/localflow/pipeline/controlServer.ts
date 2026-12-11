@@ -9,7 +9,8 @@ import path from "node:path";
 import { scrubSecret } from "@/lib/localflow/book";
 import { loadIdSecret } from "@/lib/localflow/bookServer";
 import { ALREADY_RUNNING, buildResumeSpec, childEnv, LOCK_HELD, RESUME_WAIT, START_WAIT } from "./control";
-import { blockerFor, checkedFor, currentWorklistSha, earlierProcessAlive, controlDirOf, forgetBlocker, lockHeldBy, pauseWaiting, stopWaiting, type PlanRequest, type PlanResult, type SpawnHandle, type SpawnRequest } from "./controlFacts";
+import { blockerFor, checkedFor, currentWorklistSha, earlierProcessAlive, controlDirOf, forgetBlocker, lockHeldBy, pauseWaiting, stopWaiting, worklistRealPath, type PlanRequest, type PlanResult, type SpawnHandle, type SpawnRequest } from "./controlFacts";
+import { ADDING, addInProgress, beginStart } from "./listLocks";
 import { buildPlanSpec, parsePlanLine, toPlanResponse } from "./plan";
 import { isValidRunId, ledgerPath, stateDir } from "./paths";
 import { redactIds } from "./redact";
@@ -245,7 +246,10 @@ async function launchRun(root: string, id: string, opts: ServerOpts | undefined,
   const key = `${root}\0${id}`;
   const busy = inFlight();
   if (busy.has(key)) return refuse("A start of this run is already in progress.");
+  const list = worklistRealPath(readRun(root, id));
+  if (list !== null && addInProgress(list)) return refuse(ADDING);
   busy.add(key);
+  const release = list === null ? () => undefined : beginStart(list);
   try {
     const c = ctxOf(opts);
     const begun = begin(root, id, opts, c, confirm);
@@ -255,6 +259,7 @@ async function launchRun(root: string, id: string, opts: ServerOpts | undefined,
     return out;
   } finally {
     busy.delete(key);
+    release();
   }
 }
 
@@ -309,7 +314,7 @@ function planInFlight(): Set<string> {
 }
 
 /** The environment of the plan child: the clean child environment without any AWS value and without secrets; no bytecode written. */
-function planEnv(env: Record<string, string | undefined>, launch: LaunchRecord): Record<string, string> {
+export function planEnv(env: Record<string, string | undefined>, launch: LaunchRecord): Record<string, string> {
   const out = Object.fromEntries(Object.entries(childEnv(env, launch, {})).filter(([n]) => !n.startsWith("AWS_")));
   return { ...out, PYTHONDONTWRITEBYTECODE: "1" };
 }

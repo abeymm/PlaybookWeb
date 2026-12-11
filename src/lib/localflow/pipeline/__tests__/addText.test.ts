@@ -1,0 +1,82 @@
+import { describe, it, expect } from "vitest";
+import { addLabel, addedLine, alreadyLine, addedRowText, flagsText, notAddedRows, queryProblem, resultLines, showingText, stateProblem, MAX_PICK, UP_TO, USE_RUN_LIST, ADDING_TEXT, NO_COURSE_FOUND, DEGRADED_TEXT } from "../addText";
+import type { AddResponse } from "../types";
+
+const K = "11111111-1111-4111-8111-111111111111";
+const res = (over: Partial<AddResponse> = {}): AddResponse => ({ run: "r", rows: 5, added: [], already: 0, notAdded: [], ...over });
+
+describe("addText", () => {
+  it("fixed sentences", () => {
+    expect(MAX_PICK).toBe(10);
+    expect(UP_TO).toBe("Up to 10 at a time.");
+    expect(USE_RUN_LIST).toBe("Use Run the list… to run them.");
+    expect(ADDING_TEXT).toBe("Checking and adding… this takes about 10 seconds.");
+    expect(NO_COURSE_FOUND).toBe("No course found.");
+    expect(DEGRADED_TEXT).toBe("can run, with gaps");
+  });
+  it("singular and plural add label", () => {
+    expect(addLabel(1)).toBe("Add 1 course");
+    expect(addLabel(3)).toBe("Add 3 courses");
+  });
+  it("showing line only when cut", () => {
+    expect(showingText(5, 5)).toBeNull();
+    expect(showingText(0, 0)).toBeNull();
+    expect(showingText(50, 212)).toBe("Showing 50 of 212");
+  });
+  it("added and already lines", () => {
+    expect(addedLine(2)).toBe("Added 2.");
+    expect(alreadyLine(0)).toBeNull();
+    expect(alreadyLine(3)).toBe("Already in the list: 3.");
+  });
+  it("not-added rows name the course and give the reason in plain words, flag name after it", () => {
+    const names = new Map<string, string | null>([[K, "Club A · Links"]]);
+    expect(notAddedRows([], names)).toEqual([]);
+    expect(notAddedRows([{ key: K, cls: "SKIP-needs-seed", flags: ["NO_COORDS"] }], names)).toEqual([
+      { text: "Not added (cannot run yet): Club A · Links — no seed points", small: "NO_COORDS" },
+    ]);
+    expect(notAddedRows([{ key: K, cls: "SKIP-needs-seed", flags: ["COORD_BLANK", "ODD_FLAG"] }], names)[0]).toEqual({
+      text: "Not added (cannot run yet): Club A · Links — a seed point is blank", small: "COORD_BLANK, ODD_FLAG",
+    });
+  });
+  it("every known flag has its reason; an unknown flag shows its name only", () => {
+    const want: Record<string, string> = {
+      NO_COORDS: "no seed points", COORD_BLANK: "a seed point is blank", COORD_ZERO: "a seed point is zero", COORD_RANGE: "a seed point is out of range",
+      HOLE_UNSEEDABLE: "a hole has no usable seed points", FAR_POINT: "a seed point lies far from the course", HOLE_COUNT_ODD: "unusual number of holes",
+    };
+    for (const [f, r] of Object.entries(want)) expect(notAddedRows([{ key: K, cls: "SKIP-needs-seed", flags: [f] }], new Map())[0].text).toBe("Not added (cannot run yet): 1 course — " + r);
+    expect(notAddedRows([{ key: K, cls: "SKIP-needs-seed", flags: ["MYSTERY"] }], new Map())[0]).toEqual({ text: "Not added (cannot run yet): 1 course", small: "MYSTERY" });
+    expect(notAddedRows([{ key: K, cls: "SKIP-needs-seed", flags: [] }], new Map())[0]).toEqual({ text: "Not added (cannot run yet): 1 course", small: null });
+  });
+  it("a name that is null falls back to 1 course; the key never shows", () => {
+    const r = notAddedRows([{ key: K, cls: "SKIP-needs-seed", flags: ["NO_COORDS"] }], new Map([[K, null]]));
+    expect(r[0].text).toContain("1 course");
+    expect(JSON.stringify(r)).not.toContain(K);
+  });
+  it("added course text separates name and place", () => {
+    expect(addedRowText({ key: K, name: "Silverado Golf and Country Club", place: "Zephyrhills, FL", cls: "RUN", flags: [] })).toBe("Silverado Golf and Country Club — Zephyrhills, FL");
+    expect(addedRowText({ key: K, name: null, place: null, cls: "RUN", flags: [] })).toBe("Name not known");
+    expect(addedRowText({ key: K, name: "N", place: null, cls: "RUN", flags: [] })).toBe("N");
+  });
+  it("flags text", () => {
+    expect(flagsText([])).toBeNull();
+    expect(flagsText(["A", "B"])).toBe("A, B");
+  });
+  it("result lines in order; the run-the-list line only when something was added", () => {
+    const names = new Map<string, string | null>([[K, "N"]]);
+    const text = (r: AddResponse) => resultLines(r, names).map((l) => l.text);
+    expect(text(res({ added: [{ key: K, name: "N", place: null, cls: "RUN", flags: [] }], already: 2, notAdded: [{ key: K, cls: "SKIP-needs-seed", flags: [] }] }))).toEqual([
+      "Added 1.", "Already in the list: 2.", "Not added (cannot run yet): N", USE_RUN_LIST,
+    ]);
+    expect(text(res())).toEqual(["Added 0."]);
+    expect(text(res({ already: 1 }))).toEqual(["Added 0.", "Already in the list: 1."]);
+  });
+  it("query and state problems", () => {
+    expect(queryProblem("ab")).toBeNull();
+    expect(queryProblem(" a ")).toEqual(expect.any(String));
+    expect(queryProblem("-ab")).toEqual(expect.any(String));
+    expect(queryProblem("ab\ncd")).toEqual(expect.any(String));
+    expect(stateProblem("")).toBeNull();
+    expect(stateProblem("NV")).toBeNull();
+    expect(stateProblem("nv")).toEqual(expect.any(String));
+  });
+});

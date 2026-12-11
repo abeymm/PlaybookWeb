@@ -7,8 +7,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { LOCAL_PATHS, PLAYBOOK_ROOT } from "@/lib/localflow/config";
 import { idSecretAvailable } from "@/lib/localflow/bookServer";
-import { checkedPaths, controlState, resumeBlocker, startBlocker, unfinishedCount, worklistPathOf, WORKLIST_TOO_LARGE, type CheckedPaths, type ControlFacts } from "./control";
+import { checkedPaths, controlState, dbDirOf, usesOwnColumns, resumeBlocker, startBlocker, unfinishedCount, worklistPathOf, WORKLIST_TOO_LARGE, type CheckedPaths, type ControlFacts } from "./control";
 import { runDir, stateDir } from "./paths";
+import { toolPathOf } from "./worklistTool";
 import type { Marker, RunFile } from "./runfile";
 import type { CompletedItem, CurrentCard, PendingItem, RunControl } from "./types";
 
@@ -52,6 +53,8 @@ export interface ControlDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Runs the plan child to its end (default: spawnSync). Tests inject it. */
   runPlan?: (req: PlanRequest) => PlanResult;
+  /** Runs a work list tool child to its end (default: spawn with a timeout and an output cap). Tests inject it. */
+  runTool?: (req: PlanRequest) => Promise<PlanResult>;
   scrub?: (text: string) => string;
   /** Signal 0 to the process group of `pid` (default `process.kill(-pid, 0)`); throws like it. Tests inject it. */
   killGroup?: (pid: number) => void;
@@ -59,7 +62,10 @@ export interface ControlDeps {
 
 const MAX_WORKLIST_BYTES = 64 * 1024 * 1024;
 const BLOCKER_TTL_MS = 5_000;
-const blockerCache = new Map<string, { at: number; startedAt: string; value: string | null }>();
+/** Both blockers of a run come from ONE reading (one entry), so the board's three values always agree. */
+const blockerCache = new Map<string, { at: number; print: string; resume: string | null; start: string | null }>();
+/** What the blockers were computed from: any change to the recorded start, its control version or its work list record drops the entry. */
+const printOf = (run: RunFile): string => JSON.stringify([run.startedAt, run.controlVersion, run.launch, run.worklist]);
 const hashCache = new Map<string, { size: number; mtimeMs: number; sha: string }>();
 
 /** Forget the control caches (tests). */
@@ -68,8 +74,7 @@ export function resetControlCaches(): void {
   hashCache.clear();
 }
 export const forgetBlocker = (root: string, id: string): void => {
-  blockerCache.delete(`${root}\0${id}\0resume`);
-  blockerCache.delete(`${root}\0${id}\0start`);
+  blockerCache.delete(`${root}\0${id}`);
 };
 
 export const controlDirOf = (root: string, id: string): string => path.join(stateDir(root, id), "control");
@@ -153,21 +158,26 @@ export function checkedFor(root: string, id: string, run: RunFile, deps: Control
 }
 
 /**
- * The resume blocker (or, with mode "start", the start blocker) of a run, cached about 5 s per run and mode unless `fresh`.
- * `confirmedSha` (start only) is never cached: the hash must be compared now.
+ * The resume blocker (or, with mode "start", the start blocker) of a run. Only the board's read (not `fresh`, no `confirmedSha`) is cached,
+ * about 5 s, as a pair computed together and tied to the run file's content (see printOf). A `fresh` call or one with `confirmedSha`
+ * (the hash must be compared now) neither reads nor writes the cache: every action reads and checks the run file at call time.
  */
 export function blockerFor(
   root: string, id: string, run: RunFile, deps: ControlDeps, env: Record<string, string | undefined>, now: number, fresh = false,
   mode: "resume" | "start" = "resume", confirmedSha?: string,
 ): string | null {
-  const key = `${root}\0${id}\0${mode}`;
+  if (fresh || confirmedSha !== undefined) {
+    const facts = buildFacts(root, id, deps, env, true);
+    return mode === "start" ? startBlocker(run, facts, confirmedSha) : resumeBlocker(run, facts);
+  }
+  const key = `${root}\0${id}`;
+  const print = printOf(run);
   const hit = blockerCache.get(key);
-  const useCache = !fresh && confirmedSha === undefined;
-  if (useCache && hit && now - hit.at < BLOCKER_TTL_MS && hit.startedAt === run.startedAt) return hit.value;
-  const facts = buildFacts(root, id, deps, env, confirmedSha !== undefined);
-  const value = mode === "start" ? startBlocker(run, facts, confirmedSha) : resumeBlocker(run, facts);
-  if (confirmedSha === undefined) blockerCache.set(key, { at: now, startedAt: run.startedAt, value });
-  return value;
+  if (hit && now - hit.at < BLOCKER_TTL_MS && hit.print === print) return hit[mode];
+  const facts = buildFacts(root, id, deps, env, false);
+  const entry = { at: now, print, resume: resumeBlocker(run, facts), start: startBlocker(run, facts) };
+  blockerCache.set(key, entry);
+  return entry[mode];
 }
 
 /** SHA-256 of the work list the recorded start names, now; null when it cannot be read (call after a blocker came back null). */
@@ -177,6 +187,42 @@ export function currentWorklistSha(root: string, id: string, run: RunFile, deps:
   const real = wl === null ? null : f.realpath(wl);
   const sha = real === null ? null : f.worklistSha256(real);
   return sha === WORKLIST_TOO_LARGE ? null : sha;
+}
+
+export const NO_DB_DIR = "The recorded start has no course database folder (--db-dir), so the console cannot use the work list tool.";
+
+/** What the work list tool needs: the checked python and script, the real work list and course database paths, whether the tool file is a regular file. */
+export interface ToolFacts {
+  checked: CheckedPaths;
+  worklist: string;
+  dbDir: string;
+  toolIsFile: boolean;
+  ownColumns: boolean;
+}
+
+/** The tool facts of a run whose start blocker came back null; a fixed sentence when something is missing. */
+export function toolFactsFor(root: string, id: string, run: RunFile, deps: ControlDeps, env: Record<string, string | undefined>): ToolFacts | string {
+  const checked = checkedFor(root, id, run, deps, env);
+  const wl = run.launch === null ? null : worklistPathOf(run.launch);
+  const db = run.launch === null ? null : dbDirOf(run.launch);
+  if (checked === null || wl === null) return "The recorded start command is missing.";
+  if (db === null) return NO_DB_DIR;
+  const worklist = realOrNull(wl);
+  const dbDir = realOrNull(db);
+  if (worklist === null || dbDir === null) return "The work list or the course database folder is missing.";
+  let toolIsFile = false;
+  try {
+    toolIsFile = fs.lstatSync(toolPathOf(checked)).isFile();
+  } catch {
+    toolIsFile = false;
+  }
+  return { checked, worklist, dbDir, toolIsFile, ownColumns: run.launch !== null && usesOwnColumns(run.launch) };
+}
+
+/** The real path of the work list a run's recorded start names; null when there is none or it cannot be resolved. */
+export function worklistRealPath(run: RunFile | null): string | null {
+  const wl = run === null || run.launch === null ? null : worklistPathOf(run.launch);
+  return wl === null ? null : realOrNull(wl);
 }
 
 /** True when state/lock.json names a live process of this host. */

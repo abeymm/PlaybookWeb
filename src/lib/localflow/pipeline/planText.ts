@@ -4,6 +4,11 @@ import type { PlanResponse } from "./types";
 
 export const NOTHING_TO_RUN = "Nothing to run. Every course in the list is done or skipped.";
 
+export const NOTHING_WITH_SETTINGS = "Nothing to run with this run's settings.";
+
+/** The sentence for a plan with nothing to run: the settings one when rows are held back by the shard filter or the limit. */
+export const nothingText = (p: PlanResponse): string => (p.rows - p.inScope > 0 || p.beyondLimit > 0 ? NOTHING_WITH_SETTINGS : NOTHING_TO_RUN);
+
 /** "Start 1 course" / "Start 12 courses". */
 export const startLabel = (n: number): string => `Start ${n} ${n === 1 ? "course" : "courses"}`;
 

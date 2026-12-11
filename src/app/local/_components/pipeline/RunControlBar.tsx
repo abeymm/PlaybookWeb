@@ -9,6 +9,7 @@ import { controlButtons, pausingText, phaseLabel, RESUME_FAST_MS, resumeButtonLa
 import type { ControlAction, ControlRequest, ControlResponse, CurrentCard, RunControl } from "@/lib/localflow/pipeline/types";
 import { STATUS_CLASS } from "./CompletedLane";
 import { postControlBody } from "./controlApi";
+import AddDialog from "./AddDialog";
 import StartDialog from "./StartDialog";
 import StopDialog from "./StopDialog";
 
@@ -48,6 +49,7 @@ export default function RunControlBar({
   const [failure, setFailure] = useState<ControlFailure | null>(null);
   const [asking, setAsking] = useState<"stop" | "pause" | null>(null);
   const [planning, setPlanning] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [lock, setLock] = useState<{ action: ControlAction; note: string | null; phase: RunControl["phase"] } | null>(null);
   const inFlight = useRef(false);
 
@@ -74,6 +76,7 @@ export default function RunControlBar({
   const sameLock = lock !== null && lock.phase === control.phase;
   const locked = resumeLocked(sameLock && (lock.action === "resume" || lock.action === "start"), control.phase);
   const canRunList = control.startBlocked === null && control.phase !== "running" && control.phase !== "pausing";
+  const canAdd = control.addBlocked === null;
   const pauseLocked = sameLock && lock.action === "pause";
   const buttons = controlButtons(control);
   const shownNote = lock && lock.phase === control.phase ? lock.note : null;
@@ -103,6 +106,9 @@ export default function RunControlBar({
         {canRunList && (
           <button type="button" disabled={busy !== null || locked} onClick={() => { setFailure(null); setPlanning(true); }} className={BUTTON}>Run the list…</button>
         )}
+        {canAdd && (
+          <button type="button" disabled={busy !== null} onClick={() => { setFailure(null); setAdding(true); }} className={BUTTON}>Add courses…</button>
+        )}
       </div>
       {note && <p className="max-w-full break-words text-xs text-muted-foreground">{note}</p>}
       {pauseNote && <p className="min-w-0 max-w-full break-words text-xs text-muted-foreground">{pauseNote}</p>}
@@ -124,6 +130,7 @@ export default function RunControlBar({
           onStarted={(n) => { setPlanning(false); setLock({ action: "start", note: n, phase: control.phase }); onDone("start", runId); }}
         />
       )}
+      {adding && <AddDialog runId={runId} onClose={() => setAdding(false)} onAdded={() => onDone("plan", runId) /* "plan" only refetches the board */} />}
       {asking !== null && (
         <StopDialog mode={asking} control={control} current={current} busy={busy === asking} failure={failure} onStop={() => void send(asking)} onClose={() => { setAsking(null); setFailure(null); }} />
       )}

@@ -4,32 +4,11 @@ import { isValidRunId } from "@/lib/localflow/pipeline/paths";
 import { listRuns } from "@/lib/localflow/pipeline/server";
 import type { ControlAction, ControlError, ControlResponse } from "@/lib/localflow/pipeline/types";
 import { writeGate } from "../../_shared";
+import { bad, MAX_BODY_BYTES, readCapped } from "../_body";
 import { runsRootOr503 } from "../_root";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const MAX_BODY_BYTES = 1024;
-const bad = (error: string, status: number): NextResponse => NextResponse.json({ error, detail: null } satisfies ControlError, { status });
-
-/** The body text, read in chunks and stopped once it is over the limit (null then); a lying content-length cannot get past this. */
-async function readCapped(req: Request): Promise<string | null> {
-  const reader = req.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_BODY_BYTES) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 const ACTIONS = new Set(["stop", "pause", "resume", "plan", "start"]);
 const SHA = /^[0-9a-f]{64}$/;

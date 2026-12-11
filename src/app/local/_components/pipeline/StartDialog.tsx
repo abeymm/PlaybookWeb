@@ -5,7 +5,7 @@
 // Esc and Cancel close it, focus starts on Cancel and returns to the opener on close.
 
 import { useEffect, useId, useRef, useState } from "react";
-import { NOTHING_TO_RUN, SETTINGS_NOTE, planSummary, startLabel } from "@/lib/localflow/pipeline/planText";
+import { nothingText, SETTINGS_NOTE, planSummary, startLabel } from "@/lib/localflow/pipeline/planText";
 import type { PlanCourse, PlanResponse } from "@/lib/localflow/pipeline/types";
 import { postControlBody } from "./controlApi";
 import type { ControlFailure } from "./RunControlBar";
@@ -112,7 +112,7 @@ export default function StartDialog({ runId, onStarted, onClose }: { runId: stri
           <>
             <ul className="flex flex-col gap-0.5">{planSummary(plan).map((l) => <li key={l} className="break-words">{l}</li>)}</ul>
             <p className="text-xs text-muted-foreground">{SETTINGS_NOTE}</p>
-            {plan.toRun === 0 && <p className="break-words">{NOTHING_TO_RUN}</p>}
+            {plan.toRun === 0 && <p className="break-words">{nothingText(plan)}</p>}
             {plan.shown.length > 0 && (
               <ul className="flex max-h-64 flex-col gap-0.5 overflow-y-auto text-xs">
                 {plan.shown.map((c) => <CourseRow key={c.key} c={c} />)}

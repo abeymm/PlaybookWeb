@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planSummary, startLabel } from "../planText";
+import { nothingText, NOTHING_TO_RUN, NOTHING_WITH_SETTINGS, planSummary, startLabel } from "../planText";
 import type { PlanResponse } from "../types";
 
 const plan = (over: Partial<PlanResponse> = {}): PlanResponse => ({
@@ -18,5 +18,11 @@ describe("planText", () => {
     expect(planSummary(plan({ skipped: 2, beyondLimit: 5, inScope: 7, toRun: 0 }))).toEqual([
       "Work list: 10 courses.", "Already done: 4.", "To run now: 0", "Skipped (cannot run): 2", "Held back by the run's limit: 5", "Outside the run's shard filter: 3",
     ]);
+  });
+  it("nothing to run: the plain sentence, or the settings one when rows are held back", () => {
+    expect(nothingText(plan({ toRun: 0 }))).toBe(NOTHING_TO_RUN);
+    expect(nothingText(plan({ toRun: 0, inScope: 9 }))).toBe(NOTHING_WITH_SETTINGS);
+    expect(nothingText(plan({ toRun: 0, beyondLimit: 2 }))).toBe(NOTHING_WITH_SETTINGS);
+    expect(NOTHING_WITH_SETTINGS).toBe("Nothing to run with this run's settings.");
   });
 });

@@ -1,12 +1,17 @@
-// controlApi.ts — the one POST to the control route, shared by the control bar and the start dialog.
+// controlApi.ts — the one POST helper of the control and work list routes, shared by the control bar and the dialogs.
 
 import { controlFailure } from "@/lib/localflow/pipeline/format";
-import type { ControlRequest } from "@/lib/localflow/pipeline/types";
+import type { ControlRequest, WorklistRequest } from "@/lib/localflow/pipeline/types";
 import type { ControlFailure } from "./RunControlBar";
 
-export async function postControlBody(req: ControlRequest): Promise<{ ok: true; body: unknown } | { ok: false; failure: ControlFailure }> {
+type Posted = { ok: true; body: unknown } | { ok: false; failure: ControlFailure };
+
+export const postControlBody = (req: ControlRequest): Promise<Posted> => postTo("/local/api/pipeline/control", req);
+export const postWorklistBody = (req: WorklistRequest): Promise<Posted> => postTo("/local/api/pipeline/worklist", req);
+
+async function postTo(url: string, req: ControlRequest | WorklistRequest): Promise<Posted> {
   try {
-    const r = await fetch("/local/api/pipeline/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
     const body: unknown = await r.json().catch(() => null);
     return r.ok ? { ok: true, body } : { ok: false, failure: controlFailure(r.status, body) };
   } catch (e) {

@@ -276,7 +276,7 @@ describe("controlState", () => {
     expect(controlState(inp({ hasRunFile: false }))).toMatchObject({ phase: "unknown", canPause: false, pauseBlocked: null, canStop: false, canResume: false, resumable: false, stopBlocked: null, endedAt: null });
   });
   it("alive: running, can stop", () => {
-    expect(controlState(inp({ alive: true, endedAt: "x" }))).toEqual({ phase: "running", canStop: true, stopBlocked: null, canPause: false, pauseBlocked: NO_PAUSE, resumable: true, canResume: false, resumeWait: null, resumeBlocked: null, startBlocked: "This run is already running.", unfinished: 3, endedAt: null });
+    expect(controlState(inp({ alive: true, endedAt: "x" }))).toEqual({ phase: "running", canStop: true, stopBlocked: null, canPause: false, pauseBlocked: NO_PAUSE, resumable: true, canResume: false, resumeWait: null, resumeBlocked: null, startBlocked: "This run is already running.", addBlocked: null, unfinished: 3, endedAt: null });
   });
   it("alive with an older driver: cannot stop, says why", () => {
     expect(controlState(inp({ alive: true, controlVersion: 0 }))).toMatchObject({ phase: "running", canStop: false, stopBlocked: OLD });
