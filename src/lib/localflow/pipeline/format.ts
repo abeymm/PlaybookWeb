@@ -130,6 +130,12 @@ export function pendingPriorNote(item: Pick<PendingItem, "lastPriorInterrupted" 
   return item.lastPriorFailureClass ? `Last failure: ${item.lastPriorFailureClass}` : "No failure class recorded";
 }
 
+/** Whether the Resume button shows, and the wait sentence to show instead when a course of a dead driver still runs. */
+export function resumeOffer(control: Pick<RunControl, "canResume" | "resumeWait">): { show: boolean; wait: string | null } {
+  const wait = control.resumeWait ?? null;
+  return { show: control.canResume && wait === null, wait };
+}
+
 /** The Pending lane chip: amber "continues" for a course cut off by a stop, red "failed before" otherwise; null with no prior attempt. */
 export function pendingChip(
   item: Pick<PendingItem, "priorAttempts" | "lastPriorInterrupted" | "lastPriorFailureClass">

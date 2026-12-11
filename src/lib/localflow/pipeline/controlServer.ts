@@ -8,12 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { scrubSecret } from "@/lib/localflow/book";
 import { loadIdSecret } from "@/lib/localflow/bookServer";
-import { buildResumeSpec, childEnv } from "./control";
-import { blockerFor, checkedFor, controlDirOf, forgetBlocker, stopFileOf, stopWaiting, type SpawnHandle, type SpawnRequest } from "./controlFacts";
+import { buildResumeSpec, childEnv, RESUME_WAIT } from "./control";
+import { blockerFor, checkedFor, earlierProcessAlive, controlDirOf, forgetBlocker, stopFileOf, stopWaiting, type SpawnHandle, type SpawnRequest } from "./controlFacts";
 import { isValidRunId, stateDir } from "./paths";
 import { redactIds } from "./redact";
 import type { LaunchRecord } from "./runfile";
-import { ctxOf, driverAlive, listRuns, readRun, vendorIdsFor, type Ctx, type ServerOpts } from "./server";
+import { ctxOf, driverAlive, listRuns, readMarkers, readRun, vendorIdsFor, type Ctx, type ServerOpts } from "./server";
 import type { RunPhase } from "./types";
 
 export type { SpawnRequest, SpawnHandle } from "./controlFacts";
@@ -129,6 +129,7 @@ function begin(root: string, id: string, opts: ServerOpts | undefined, c: Ctx): 
   const run = readRun(root, id);
   if (run === null) return refuse("This run has no record of its start, so the console cannot start it again.");
   if (driverAlive(run, c)) return refuse("This run is already running.");
+  if (earlierProcessAlive(readMarkers(root, id), opts ?? {})) return refuse(RESUME_WAIT);
   if (lockHeldHere(root, id, c)) return refuse("Another driver holds the lock of this run folder.");
   const blocker = blockerFor(root, id, run, opts ?? {}, c.env, c.now(), true);
   if (blocker !== null || run.launch === null) return refuse(blocker ?? "The recorded start command is missing.");

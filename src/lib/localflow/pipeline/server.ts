@@ -20,7 +20,7 @@ import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
 import { holeProgress } from "./holes";
-import { blockerFor, controlFor, resetControlCaches, type ControlDeps } from "./controlFacts";
+import { blockerFor, controlFor, earlierProcessAlive, resetControlCaches, type ControlDeps } from "./controlFacts";
 import type { BoardResponse, BoardRun, CourseDetailResponse, HoleResponse, LogResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
 
@@ -162,7 +162,7 @@ function readLedger(file: string): ParsedLedger {
   return parsed;
 }
 
-function readMarkers(root: string, id: string): Marker[] {
+export function readMarkers(root: string, id: string): Marker[] {
   let names: string[];
   try {
     names = fs.readdirSync(runningDir(root, id));
@@ -291,7 +291,7 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
     ok: true,
     board: {
       run: boardRun(root, id, run, live, wl.changed, c),
-      control: controlFor(root, id, run, live, b, opts ?? {}, c.env, c.now()),
+      control: controlFor(root, id, run, live, b, opts ?? {}, c.env, c.now(), !live && earlierProcessAlive(markers, opts ?? {})),
       counts: b.counts, eta: b.eta, pending: b.pending?.map((x) => ({ ...x, lastPriorFailureClass: hide(x.lastPriorFailureClass) })) ?? null, current: b.current,
       completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), generatedAt: new Date(c.now()).toISOString(),
     },

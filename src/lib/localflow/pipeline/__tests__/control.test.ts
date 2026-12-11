@@ -268,14 +268,14 @@ describe("childEnv", () => {
 
 describe("controlState", () => {
   const inp = (o: Partial<ControlStateInput>): ControlStateInput => ({
-    hasRunFile: true, alive: false, controlVersion: 1, stopRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished: 3, ...o,
+    hasRunFile: true, alive: false, controlVersion: 1, stopRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished: 3, earlierAlive: false, ...o,
   });
   const OLD = "This run was started by older driver code. Stop it in its terminal with Ctrl-C.";
   it("no run file: unknown, nothing offered", () => {
     expect(controlState(inp({ hasRunFile: false }))).toMatchObject({ phase: "unknown", canStop: false, canResume: false, resumable: false, stopBlocked: null, endedAt: null });
   });
   it("alive: running, can stop", () => {
-    expect(controlState(inp({ alive: true, endedAt: "x" }))).toEqual({ phase: "running", canStop: true, stopBlocked: null, resumable: true, canResume: false, resumeBlocked: null, unfinished: 3, endedAt: null });
+    expect(controlState(inp({ alive: true, endedAt: "x" }))).toEqual({ phase: "running", canStop: true, stopBlocked: null, resumable: true, canResume: false, resumeWait: null, resumeBlocked: null, unfinished: 3, endedAt: null });
   });
   it("alive with an older driver: cannot stop, says why", () => {
     expect(controlState(inp({ alive: true, controlVersion: 0 }))).toMatchObject({ phase: "running", canStop: false, stopBlocked: OLD });
@@ -291,6 +291,22 @@ describe("controlState", () => {
   it("not alive with courses left: paused when resumable, stopped when not", () => {
     expect(controlState(inp({ endedReason: "stopped" }))).toMatchObject({ phase: "paused", canResume: true, resumable: true, resumeBlocked: null });
     expect(controlState(inp({ blocker: "Nope." }))).toMatchObject({ phase: "stopped", canResume: false, resumable: false, resumeBlocked: "Nope." });
+  });
+});
+
+describe("controlState resumeWait", () => {
+  const WAIT = "A course process from the earlier start still seems to be running (checked by process id). Resume becomes available when it ends.";
+  const base = { hasRunFile: true, alive: false, controlVersion: 1, stopRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished: 3 };
+  it("a dead driver with a live earlier process waits: phase and resumable stay, canResume is false", () => {
+    expect(controlState({ ...base, earlierAlive: true })).toMatchObject({ phase: "paused", resumable: true, canResume: false, resumeWait: WAIT });
+    expect(controlState({ ...base, earlierAlive: true, blocker: "No." })).toMatchObject({ phase: "stopped", resumable: false, resumeWait: WAIT });
+  });
+  it("no live earlier process: null and Resume offered", () => {
+    expect(controlState({ ...base, earlierAlive: false })).toMatchObject({ canResume: true, resumeWait: null });
+  });
+  it("always null while the driver is alive, and for an unknown run", () => {
+    expect(controlState({ ...base, alive: true, earlierAlive: true }).resumeWait).toBeNull();
+    expect(controlState({ ...base, hasRunFile: false, earlierAlive: true }).resumeWait).toBeNull();
   });
 });
 

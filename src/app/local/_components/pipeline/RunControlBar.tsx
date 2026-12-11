@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Chip } from "@/app/admin/_components/ui";
-import { controlFailure, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeLocked } from "@/lib/localflow/pipeline/format";
+import { controlFailure, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeLocked, resumeOffer } from "@/lib/localflow/pipeline/format";
 import type { ControlAction, ControlRequest, ControlResponse, CurrentCard, RunControl } from "@/lib/localflow/pipeline/types";
 import { STATUS_CLASS } from "./CompletedLane";
 import StopDialog from "./StopDialog";
@@ -76,6 +76,7 @@ export default function RunControlBar({
 
   const locked = resumeLocked(lock !== null && lock.phase === control.phase, control.phase);
   const shownNote = lock && lock.phase === control.phase ? lock.note : null;
+  const offer = resumeOffer(control);
   const label = phaseLabel(control.phase);
   const note = control.phase === "stopped" ? control.resumeBlocked : control.phase === "running" ? control.stopBlocked : null;
   return (
@@ -86,13 +87,14 @@ export default function RunControlBar({
         {control.canStop && (
           <button type="button" disabled={busy !== null} onClick={() => { setFailure(null); setAsking(true); }} className={`${BUTTON} border-red-400 text-red-700 dark:text-red-300`}>Stop</button>
         )}
-        {control.canResume && (
+        {offer.show && (
           <button type="button" disabled={busy !== null || locked} onClick={() => void send("resume")} className={BUTTON}>
             {busy === "resume" || locked ? "Starting…" : resumeButtonLabel(control)}
           </button>
         )}
       </div>
       {note && <p className="max-w-full break-words text-xs text-muted-foreground">{note}</p>}
+      {offer.wait && <p className="min-w-0 max-w-full break-words text-xs text-amber-700 dark:text-amber-300">{offer.wait}</p>}
       {shownNote && <p className="max-w-full break-words text-xs text-muted-foreground">{shownNote}</p>}
       {failure && !asking && (
         <div role="alert" className="min-w-0 max-w-full break-words rounded border border-red-400 bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">

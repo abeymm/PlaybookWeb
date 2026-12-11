@@ -17,6 +17,7 @@ let root: string;
 let base: string;
 let wl: string;
 let alive: Set<number>;
+let groups: Set<number>;
 let loadSecret: Mock<() => string | null>;
 let calls: SpawnRequest[];
 let behaviour: "start" | "exit" | "exit-quiet" | "hang" | "start-exit0" | "start-exit1";
@@ -31,7 +32,7 @@ const writeRunJson = (o: Record<string, unknown>): void => fs.writeFileSync(runP
 
 function opts(over: Partial<ServerOpts> = {}): ServerOpts {
   return {
-    hostname: "test-host", isAlive: (p) => alive.has(p), now: () => clock, env: { GOLFAPI_KEY: GKEY },
+    hostname: "test-host", isAlive: (p) => alive.has(p), killGroup: (p) => { if (!groups.has(p)) throw Object.assign(new Error("gone"), { code: "ESRCH" }); }, now: () => clock, env: { GOLFAPI_KEY: GKEY },
     playbookRoot: fs.realpathSync(base), trainingRoots: [path.join(fs.realpathSync(base), "Train")], allowedPython: path.join(base, "bin", "python"),
     secretAvailable: () => true, loadSecret, sleep: async () => { clock += 250; }, spawnDetached,
     ...over,
@@ -84,6 +85,7 @@ beforeEach(() => {
   resetPipelineCaches();
   clock = NOW;
   alive = new Set();
+  groups = new Set();
   loadSecret = vi.fn<() => string | null>(() => SECRET);
   calls = [];
   behaviour = "start";
@@ -427,5 +429,86 @@ describe("control cache", () => {
     fs.writeFileSync(wl, "changed after resume\n");
     const after = loadBoard(root, ID, opts());
     expect(after.ok && after.board.control.resumable).toBe(false);
+  });
+});
+
+describe("resume waits for an earlier course process", () => {
+  const WAIT = "A course process from the earlier start still seems to be running (checked by process id). Resume becomes available when it ends.";
+  const withMarker = (m: Record<string, unknown> = {}) => makeRun(root, ID, { markers: { [K1]: marker(K1, { pid: 7777, ...m }) } });
+  it("a dead driver with a live process group: wait set, canResume false, phase paused, resumable true", () => {
+    withMarker();
+    groups.add(7777);
+    const r = loadBoard(root, ID, opts());
+    expect(r.ok && r.board.control).toMatchObject({ phase: "paused", resumable: true, canResume: false, resumeWait: WAIT });
+  });
+  it("the wait clears within one poll after the group ends; a live plain pid without a group does not wait", () => {
+    withMarker();
+    groups.add(7777);
+    const r1 = loadBoard(root, ID, opts());
+    expect(r1.ok && r1.board.control.resumeWait).toBe(WAIT);
+    groups.delete(7777);
+    alive.add(7777);
+    const r2 = loadBoard(root, ID, opts());
+    expect(r2.ok && r2.board.control).toMatchObject({ resumeWait: null, canResume: true });
+  });
+  it("only a clean success or EPERM counts as alive; ESRCH and any other error do not", () => {
+    withMarker();
+    const board = (killGroup: (p: number) => void) => (loadBoard(root, ID, opts({ killGroup })) as { board: { control: { resumeWait: unknown } } }).board.control.resumeWait;
+    const fail = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+    expect(board(() => undefined)).toBe(WAIT);
+    expect(board(fail("EPERM"))).toBe(WAIT);
+    expect(board(fail("ESRCH"))).toBeNull();
+    expect(board(fail("EINVAL"))).toBeNull();
+    expect(board(() => { throw new Error("no code"); })).toBeNull();
+  });
+  it("pids outside 1 < pid < 2**31 or not whole are never probed", () => {
+    const probed: number[] = [];
+    for (const pid of [0, 1, -5, 2 ** 31, 2 ** 53, 1e300, 1.5]) {
+      withMarker({ pid });
+      const r = loadBoard(root, ID, opts({ killGroup: (p) => void probed.push(p) })) as { board: { control: { resumeWait: unknown } } };
+      expect(r.board.control.resumeWait).toBeNull();
+    }
+    expect(probed).toEqual([]);
+    withMarker({ pid: 2 ** 31 - 1 });
+    expect((loadBoard(root, ID, opts({ killGroup: (p) => void probed.push(p) })) as { board: { control: { resumeWait: unknown } } }).board.control.resumeWait).toBe(WAIT);
+    expect(probed).toEqual([2 ** 31 - 1]);
+  });
+  it("a dead group: Resume is offered", () => {
+    withMarker();
+    const r = loadBoard(root, ID, opts());
+    expect(r.ok && r.board.control).toMatchObject({ resumeWait: null, canResume: true });
+  });
+  it("a live driver: null", () => {
+    withMarker();
+    groups.add(7777);
+    alive.add(4242);
+    const r = loadBoard(root, ID, opts());
+    expect(r.ok && r.board.control.resumeWait).toBeNull();
+  });
+  it("a marker without a valid pid is ignored", () => {
+    groups.add(0);
+    groups.add(-5);
+    withMarker({ pid: null });
+    expect((loadBoard(root, ID, opts()) as { board: { control: { resumeWait: unknown } } }).board.control.resumeWait).toBeNull();
+    withMarker({ pid: 0 });
+    expect((loadBoard(root, ID, opts()) as { board: { control: { resumeWait: unknown } } }).board.control.resumeWait).toBeNull();
+    withMarker({ pid: -5 });
+    expect((loadBoard(root, ID, opts()) as { board: { control: { resumeWait: unknown } } }).board.control.resumeWait).toBeNull();
+    withMarker({ pid: 1.5 });
+    expect((loadBoard(root, ID, opts()) as { board: { control: { resumeWait: unknown } } }).board.control.resumeWait).toBeNull();
+  });
+  it("resumeRun is refused with the sentence, checked fresh, and spawns nothing", async () => {
+    loadBoard(root, ID, opts());
+    withMarker();
+    groups.add(7777);
+    expect(await resumeRun(root, ID, opts())).toMatchObject({ ok: false, status: 409, error: WAIT });
+    expect(calls).toHaveLength(0);
+    groups.clear();
+    expect(await resumeRun(root, ID, opts())).toMatchObject({ ok: true });
+  });
+  it("the driver's own refusal line comes through the failure detail; the pid digits are kept", async () => {
+    behaviour = "exit";
+    const r = await resumeRun(root, ID, opts());
+    expect((r as { detail: string }).detail).toContain("batch refused to start: another batch is running (pid 12)");
   });
 });

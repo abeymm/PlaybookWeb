@@ -154,8 +154,12 @@ export interface RunControl {
   /** The recorded start command passes every check, whether or not the run is alive now. Course labels use this:
    *  a cut-off course reads "Paused" when true and "Stopped" when false. */
   resumable: boolean;
-  /** resumable, not alive, and `unfinished` > 0: the Resume button is offered. */
+  /** resumable, not alive, `unfinished` > 0 and `resumeWait` is null: the Resume button is offered. */
   canResume: boolean;
+  /** Resume must wait although the run is resumable: the driver is gone (crash, force kill, closed terminal) but a
+   *  course process it started is still running, and a new start would run that course a second time. A sentence
+   *  for the screen, shown under the phase chip; null otherwise. It does not change `resumable` or the labels. */
+  resumeWait: string | null;
   /** Why the run cannot be started again from the console, in words for the screen, naming the setting and never a
    *  value (no path, no id, no secret); null when `resumable`. Shown as the warning before a stop. */
   resumeBlocked: string | null;

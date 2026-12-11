@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardResponse, CompletedItem, QcFindingRow, RunListItem } from "../types";
 import {
+  resumeOffer,
   attemptStatusView,
   effectiveFilter,
   fastUntilFor,
@@ -362,5 +363,15 @@ describe("review fixes", () => {
     expect(fastUntilFor({ run: "a", until: 9 }, "a")).toBe(9);
     expect(fastUntilFor({ run: "a", until: 9 }, "b")).toBe(0);
     expect(fastUntilFor(null, "a")).toBe(0);
+  });
+});
+
+describe("resumeOffer", () => {
+  it("wait set: no button, the sentence shows (even if a stale board says canResume)", () => {
+    expect(resumeOffer({ canResume: true, resumeWait: "A course is still running." })).toEqual({ show: false, wait: "A course is still running." });
+  });
+  it("wait null: the button follows canResume", () => {
+    expect(resumeOffer({ canResume: true, resumeWait: null })).toEqual({ show: true, wait: null });
+    expect(resumeOffer({ canResume: false, resumeWait: null })).toEqual({ show: false, wait: null });
   });
 });

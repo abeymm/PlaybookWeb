@@ -9,7 +9,7 @@ import { LOCAL_PATHS, PLAYBOOK_ROOT } from "@/lib/localflow/config";
 import { idSecretAvailable } from "@/lib/localflow/bookServer";
 import { checkedPaths, controlState, resumeBlocker, unfinishedCount, WORKLIST_TOO_LARGE, type CheckedPaths, type ControlFacts } from "./control";
 import { runDir, stateDir } from "./paths";
-import type { RunFile } from "./runfile";
+import type { Marker, RunFile } from "./runfile";
 import type { CompletedItem, CurrentCard, PendingItem, RunControl } from "./types";
 
 /** What the spawner is asked to start (a plain argument list, never a shell string). */
@@ -35,6 +35,8 @@ export interface ControlDeps {
   spawnDetached?: (req: SpawnRequest) => SpawnHandle;
   sleep?: (ms: number) => Promise<void>;
   scrub?: (text: string) => string;
+  /** Signal 0 to the process group of `pid` (default `process.kill(-pid, 0)`); throws like it. Tests inject it. */
+  killGroup?: (pid: number) => void;
 }
 
 const MAX_WORKLIST_BYTES = 64 * 1024 * 1024;
@@ -141,16 +143,37 @@ export interface BoardParts {
   current: CurrentCard[];
 }
 
+/** The default group signal: throws unless the process group `pid` has a member we may signal or that exists (EPERM). */
+const signalGroup = (pid: number): void => void process.kill(-pid, 0);
+
+/** Only a clean success or EPERM counts as alive; ESRCH and any other error count as not alive. */
+function groupAlive(pid: number, kill: (pid: number) => void): boolean {
+  try {
+    kill(pid);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+const validGroupPid = (pid: number | null): pid is number => pid !== null && Number.isInteger(pid) && pid > 1 && pid < 2 ** 31;
+
+/** A course process of a dead driver still has a live process group (by id only): any marker with a valid pid. Never cached. */
+export function earlierProcessAlive(markers: Marker[], deps: ControlDeps): boolean {
+  const kill = deps.killGroup ?? signalGroup;
+  return markers.some((m) => validGroupPid(m.pid) && groupAlive(m.pid, kill));
+}
+
 /** The RunControl of a run from files only. `run` is null when there is no readable run file. */
 export function controlFor(
-  root: string, id: string, run: RunFile | null, alive: boolean, parts: BoardParts, deps: ControlDeps, env: Record<string, string | undefined>, now: number,
+  root: string, id: string, run: RunFile | null, alive: boolean, parts: BoardParts, deps: ControlDeps, env: Record<string, string | undefined>, now: number, earlierAlive = false,
 ): RunControl {
   const unfinished = unfinishedCount(parts);
   if (run === null) {
-    return controlState({ hasRunFile: false, alive: false, controlVersion: 0, stopRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished });
+    return controlState({ hasRunFile: false, alive: false, controlVersion: 0, stopRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished, earlierAlive: false });
   }
   return controlState({
     hasRunFile: true, alive, controlVersion: run.controlVersion, stopRequested: stopWaiting(root, id),
-    endedReason: run.ended?.reason ?? null, endedAt: run.ended?.at ?? null, blocker: blockerFor(root, id, run, deps, env, now), unfinished,
+    endedReason: run.ended?.reason ?? null, endedAt: run.ended?.at ?? null, blocker: blockerFor(root, id, run, deps, env, now), unfinished, earlierAlive: !alive && earlierAlive,
   });
 }
