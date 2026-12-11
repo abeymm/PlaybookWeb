@@ -36,6 +36,23 @@ describe("listRuns", () => {
     fs.symlinkSync(path.join(outside, "real"), path.join(root, "linked"));
     expect(listRuns(root, opts()).map((r) => r.id)).toEqual(["a"]);
   });
+  it("a folder whose state is a symlink to another run's state is not listed, and its board is 404", () => {
+    makeRun(root, "real", { run: runFileJson(), ledger: [ledgerRow(K1)] });
+    fs.mkdirSync(path.join(root, "copy"));
+    fs.symlinkSync(path.join(root, "real", "state"), path.join(root, "copy", "state"));
+    expect(listRuns(root, opts()).map((r) => r.id)).toEqual(["real"]);
+    expect(loadBoard(root, "copy", opts())).toMatchObject({ ok: false, status: 404 });
+  });
+  it("a run whose ledger.jsonl is a symlink and has no run.json is not listed", () => {
+    makeRun(root, "real", { ledger: [ledgerRow(K1)] });
+    fs.mkdirSync(path.join(root, "odd", "state"), { recursive: true });
+    fs.symlinkSync(path.join(root, "real", "state", "ledger.jsonl"), path.join(root, "odd", "state", "ledger.jsonl"));
+    expect(listRuns(root, opts()).map((r) => r.id)).toEqual(["real"]);
+  });
+  it("a normal run is still listed", () => {
+    makeRun(root, "ok", { run: runFileJson() });
+    expect(listRuns(root, opts()).map((r) => r.id)).toEqual(["ok"]);
+  });
   it("live runs come first, then the newest change", () => {
     makeRun(root, "old", { ledger: [ledgerRow(K1)] });
     makeRun(root, "live", { run: runFileJson({ host: "test-host", pid: 1 }) });

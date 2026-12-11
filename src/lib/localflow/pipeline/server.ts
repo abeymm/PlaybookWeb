@@ -3,7 +3,7 @@
 // reprocess passes (run-reprocess-*.json and their ledgers) are ignored in this version.
 // Vendor ids (ledger `golfapiId`, timing `golfapiLongId`, work list `golfapi_id`) are held in memory only to hide them
 // in log text; no function here returns one.
-// Folders inside a run folder (state/, logs/, runs/<key>/) are trusted; only the run folder itself is lstat-checked.
+// The run folder and its `state` folder are lstat-checked (a linked `state` is not a run); other folders inside a run folder are trusted.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -101,6 +101,7 @@ function childFolders(dir: string): string[] {
 // ---- run list ---------------------------------------------------------------------------------
 
 function isRunFolder(dir: string): boolean {
+  if (!isRealDir(path.join(dir, "state"))) return false;
   return isRealFile(path.join(dir, "state", "run.json")) || isRealFile(path.join(dir, "state", "ledger.jsonl"));
 }
 

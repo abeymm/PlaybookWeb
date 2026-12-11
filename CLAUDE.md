@@ -314,7 +314,7 @@ folder. Private course data: nothing here touches `/admin`, S3 or Amplify. A sma
 data folder that holds the batch run folders one or two levels down (no default; the API answers 503 until set). Read only: it reads
 `state/run.json`, `state/ledger.jsonl`, `state/running/`, `logs/`, `runs/<key>/timing.json` and the NAMES of `runs/<key>/holes/` (never
 their content), and writes nothing. Vendor ids (ledger `golfapiId`, timing `golfapiLongId`, work list `golfapi_id`) never leave the
-server: the types carry none, and log text is redacted (withheld when this course's id is unknown). Main pass only for now; reprocess
+server: the types carry none, and log text is redacted (withheld when this course's id is unknown). A run whose `state` folder is a link is not listed. Main pass only for now; reprocess
 passes are ignored. Runs made before `state/run.json` existed show Completed only (no Pending list, no stage strip).
 
 ## /book — the course book sales page
