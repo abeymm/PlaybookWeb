@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import path from "node:path";
-import { getRunsRoot, isValidRunId, runDir, runFilePath, ledgerPath, runningDir, markerPath, timingPath, holesDir, logPath } from "../paths";
+import { getRunsRoot, isValidRunId, runDir, runFilePath, ledgerPath, runningDir, markerPath, timingPath, holesDir, holeFilePath, logPath } from "../paths";
 import { K1 } from "./helpers";
 
 describe("getRunsRoot", () => {
@@ -38,5 +38,20 @@ describe("path builders", () => {
     expect(() => timingPath(root, "a", "input_cache")).toThrow();
     expect(() => logPath(root, "a", K1, -1)).toThrow();
     expect(() => logPath(root, "a", K1, 1.5)).toThrow();
+  });
+});
+
+describe("holeFilePath", () => {
+  const root = "/data";
+  it("is two digits inside the course holes folder", () => {
+    expect(holeFilePath(root, "a", K1, 5)).toBe(path.join("/data/a/runs", K1, "holes", "05.json"));
+    expect(holeFilePath(root, "a/b", K1, 18)).toBe(path.join("/data/a/b/runs", K1, "holes", "18.json"));
+    expect(holeFilePath(root, "a", K1, 99)).toMatch(/99\.json$/);
+  });
+  it("rejects a bad number, key or run id", () => {
+    for (const n of [0, 100, -1, 1.5, Number.NaN, Infinity]) expect(() => holeFilePath(root, "a", K1, n), String(n)).toThrow();
+    expect(() => holeFilePath(root, "a", K1, "5" as unknown as number)).toThrow();
+    expect(() => holeFilePath(root, "a", "../x", 1)).toThrow();
+    expect(() => holeFilePath(root, "../x", K1, 1)).toThrow();
   });
 });

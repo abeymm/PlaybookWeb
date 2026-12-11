@@ -82,7 +82,7 @@ export interface HoleCell {
 }
 
 /** Cells 1..max(expected ?? 18, highest hole seen). A hole in both lists counts as done. */
-export function holeCells(holes: HoleProgress): HoleCell[] {
+export function holeCells(holes: Pick<HoleProgress, "expected" | "done" | "kept">): HoleCell[] {
   const seen = Math.max(0, ...holes.done, ...holes.kept);
   const max = Math.min(MAX_HOLE_CELLS, Math.max(holes.expected ?? 18, seen));
   const done = new Set(holes.done);
@@ -104,4 +104,21 @@ const STAGE_CLASS: Record<string, string> = {
 /** CSS classes for a stage cell; an unknown state looks like "waiting". */
 export function stageClass(state: string): string {
   return STAGE_CLASS[state] ?? STAGE_CLASS.waiting;
+}
+
+/** The facts line(s) under a hole map: styled counts, unstyled classes, centerline source, lowest confidence. */
+export function mapFacts(f: {
+  styled: Record<string, number>;
+  unstyled: { cls: string; count: number }[];
+  centerlineSource: string | null;
+  lowest: { cls: string; value: number } | null;
+}): string[] {
+  const styled = Object.entries(f.styled)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([cls, n]) => `${cls} ${n}`);
+  const lines = [styled.length > 0 ? styled.join(", ") : "no shapes"];
+  if (f.unstyled.length > 0) lines.push(`also: ${f.unstyled.map((u) => `${u.cls} ${u.count}`).join(", ")}`);
+  lines.push(`centerline: ${f.centerlineSource ?? "none"}`);
+  lines.push(f.lowest ? `lowest confidence ${f.lowest.value.toFixed(2)} (${f.lowest.cls})` : "confidence: none");
+  return lines;
 }

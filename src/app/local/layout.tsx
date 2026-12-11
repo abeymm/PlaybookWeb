@@ -13,8 +13,8 @@ export const metadata: Metadata = {
 export default function LocalLayout({ children }: { children: React.ReactNode }) {
   if (!isLocalFlowEnabled()) notFound();
   return (
-    <div className="flex min-h-screen min-w-[1280px] flex-col bg-background text-foreground">
-      <header className="flex items-center gap-3 border-b border-border bg-card px-6 py-2">
+    <div className="flex min-h-screen min-w-[1280px] flex-col has-[[data-fluid]]:min-w-0 bg-background text-foreground">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-card px-6 py-2">
         <span className="text-sm font-semibold tracking-tight">Local courseData</span>
         <span className="text-xs text-muted-foreground">
           pick an OSM course from the local cache → generate on this Mac → correct → export a .playbook

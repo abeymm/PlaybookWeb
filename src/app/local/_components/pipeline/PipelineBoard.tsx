@@ -28,10 +28,12 @@ function ErrorBlock({ error }: { error: PollError }) {
 
 function Lanes({ board }: { board: BoardResponse }) {
   return (
-    <div className="grid grid-cols-3 items-start gap-4">
-      <PendingLane items={board.pending} />
-      <CurrentLane cards={board.current} runId={board.run.id} />
-      <CompletedLane items={board.completed} runId={board.run.id} linkable={board.run.reviewLinkable} />
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
+      <div className="order-3 min-w-0 xl:order-1"><PendingLane items={board.pending} /></div>
+      <div className="order-1 min-w-0 xl:order-2"><CurrentLane cards={board.current} runId={board.run.id} pollStamp={board.generatedAt} /></div>
+      <div className="order-2 min-w-0 xl:order-3">
+        <CompletedLane items={board.completed} runId={board.run.id} linkable={board.run.reviewLinkable} />
+      </div>
     </div>
   );
 }
@@ -50,7 +52,7 @@ export default function PipelineBoard() {
   const select = (id: string) => router.replace(`/local/pipeline?run=${encodeURIComponent(id)}`);
 
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <div data-fluid className="flex min-w-0 flex-col gap-4 p-6">
       <h1 className="text-lg font-semibold">Pipeline</h1>
       {!runs && !runsPoll.error && <div className="text-sm text-muted-foreground">Loading…</div>}
       {!runs && runsPoll.error && <ErrorBlock error={runsPoll.error} />}

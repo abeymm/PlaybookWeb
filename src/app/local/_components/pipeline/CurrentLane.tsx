@@ -5,8 +5,11 @@
 import { useEffect, useState } from "react";
 import { Chip } from "@/app/admin/_components/ui";
 import { cn } from "@/lib/utils";
-import { formatDuration, holeCells, shortKey, stageClass } from "@/lib/localflow/pipeline/format";
+import { pickHoleToShow } from "@/lib/localflow/pipeline/holemap";
+import { formatDuration, shortKey, stageClass } from "@/lib/localflow/pipeline/format";
 import type { CurrentCard, StageCell } from "@/lib/localflow/pipeline/types";
+import HoleGrid from "./HoleGrid";
+import HoleMap from "./HoleMap";
 import LogTail from "./LogTail";
 
 function Elapsed({ startedAt, fallback, ticking }: { startedAt: string; fallback: number; ticking: boolean }) {
@@ -37,34 +40,10 @@ function StageStrip({ stages }: { stages: StageCell[] }) {
   );
 }
 
-function HoleGrid({ holes }: { holes: CurrentCard["holes"] }) {
-  return (
-    <div>
-      <div className="mb-1 text-xs text-muted-foreground">
-        holes {holes.done.length} / {holes.expected ?? "?"}
-      </div>
-      <div className="flex flex-wrap gap-1">
-        {holeCells(holes).map((c) => (
-          <span
-            key={c.number}
-            title={`Hole ${c.number}: ${c.state === "done" ? "done" : c.state === "kept" ? "kept from an earlier attempt" : "not yet"}`}
-            className={cn(
-              "flex h-5 w-5 items-center justify-center rounded-full border text-[10px] tabular-nums",
-              c.state === "done" && "border-emerald-500 bg-emerald-500 text-white",
-              c.state === "kept" && "border-emerald-500 text-emerald-700 dark:text-emerald-300",
-              c.state === "empty" && "border-border/50 text-muted-foreground/50"
-            )}
-          >
-            {c.number}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Card({ card, runId }: { card: CurrentCard; runId: string }) {
+function Card({ card, runId, pollStamp }: { card: CurrentCard; runId: string; pollStamp: string }) {
   const [showLog, setShowLog] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
+  const shown = pickHoleToShow({ selected, holes: card.holes });
   return (
     <li className="flex flex-col gap-2 rounded border border-border bg-card p-3">
       <div className="flex items-center gap-2">
@@ -84,7 +63,8 @@ function Card({ card, runId }: { card: CurrentCard; runId: string }) {
         )}
       </div>
       <StageStrip stages={card.stages} />
-      <HoleGrid holes={card.holes} />
+      <HoleGrid holes={card.holes} shown={shown?.n ?? null} onPick={setSelected} />
+      <HoleMap card={card} runId={runId} selected={selected} pollStamp={pollStamp} onFollowLatest={() => setSelected(null)} />
       <button type="button" onClick={() => setShowLog((v) => !v)} className="self-start text-xs underline">
         {showLog ? "Hide log" : "Show log"}
       </button>
@@ -93,14 +73,14 @@ function Card({ card, runId }: { card: CurrentCard; runId: string }) {
   );
 }
 
-export default function CurrentLane({ cards, runId }: { cards: CurrentCard[]; runId: string }) {
+export default function CurrentLane({ cards, runId, pollStamp }: { cards: CurrentCard[]; runId: string; pollStamp: string }) {
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label="Current">
       <h2 className="text-sm font-semibold">Current ({cards.length})</h2>
       {cards.length === 0 && <p className="text-xs text-muted-foreground">Nothing running.</p>}
       <ul className="flex flex-col gap-2">
         {cards.map((c) => (
-          <Card key={c.key} card={c} runId={runId} />
+          <Card key={`${c.key}:${c.attempt}`} card={c} runId={runId} pollStamp={pollStamp} />
         ))}
       </ul>
     </section>

@@ -2,7 +2,7 @@
 //
 //   <root>/<id>/state/run.json | ledger.jsonl | running/<key>.json     (id = 1 or 2 folder names)
 //   <root>/<id>/logs/<key>.attempt<N>.log
-//   <root>/<id>/runs/<key>/timing.json | holes/NN.json
+//   <root>/<id>/runs/<key>/timing.json | holes/NN.json   (NN = two digits, hole 1..99)
 // Everything here is read only. The browser never sends a folder path, only an id the server listed.
 
 import path from "node:path";
@@ -59,6 +59,14 @@ export function courseDir(root: string, id: string, key: string): string {
 }
 export const timingPath = (root: string, id: string, key: string): string => path.join(courseDir(root, id, key), "timing.json");
 export const holesDir = (root: string, id: string, key: string): string => path.join(courseDir(root, id, key), "holes");
+/** True for a hole number the console accepts: an integer 1..99. */
+export const isValidHoleNumber = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 99;
+
+/** `<run>/runs/<key>/holes/NN.json` for hole `n` (an integer 1..99, written with two digits). */
+export function holeFilePath(root: string, id: string, key: string, n: number): string {
+  if (!isValidHoleNumber(n)) throw new PipelinePathError("invalid hole number");
+  return path.join(holesDir(root, id, key), `${String(n).padStart(2, "0")}.json`);
+}
 export function logPath(root: string, id: string, key: string, attempt: number): string {
   assertKey(key);
   if (!Number.isInteger(attempt) || attempt < 0) throw new PipelinePathError("invalid attempt");

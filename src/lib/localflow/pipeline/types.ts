@@ -42,6 +42,11 @@ export interface HoleProgress {
   done: number[];
   /** Hole numbers whose hole file is older than this attempt (kept from an earlier attempt). */
   kept: number[];
+  /** The hole whose file was written last during this attempt; null when none yet. The board poll carries only this
+   *  number: the page fetches the hole's shapes (HoleResponse) when it changes. */
+  lastHole: number | null;
+  /** The newest hole file from an earlier attempt; null when there is none. Shown only while `lastHole` is null. */
+  lastKeptHole: number | null;
 }
 
 export interface CurrentCard {
@@ -143,6 +148,38 @@ export interface LogResponse {
   tail: string | null;
   /** Why the tail is null, in words for the screen. */
   note: string | null;
+}
+
+/** [lng, lat], the GeoJSON order. Hole files store [lat, lng]; the server swaps them (lib/coursedata/geo.ts). */
+export type LngLatPair = [number, number];
+
+export interface HolePolygon {
+  /** Class name as the model wrote it ("green", "bunker", "tee", "water", "fairway", "rough", "tree", "building", ...).
+   *  Unknown names are passed through; the page draws the ones it has a style for and lists the rest. */
+  cls: string;
+  /** Rings in GeoJSON order: the first is the outer ring, the rest are holes. Each ring is closed. */
+  rings: LngLatPair[][];
+  /** Model confidence 0..1, or null when the hole file has none for this shape. */
+  labeler: number | null;
+  specialist: number | null;
+}
+
+/** One hole's shapes, straight from `runs/<key>/holes/NN.json`: raw model output, before the later stages
+ *  (OSM fill, greens, tees, trees) change the course. Picked fields only; never the whole file. */
+export interface HoleResponse {
+  key: string;
+  hole: number;
+  /** When the hole file was written, ISO 8601. */
+  writtenAt: string;
+  polygons: HolePolygon[];
+  centerline: LngLatPair[];
+  centerlineSource: string | null;
+  /** [[west, south], [east, north]] over all shapes and the centerline; null with no shapes. */
+  bbox: [LngLatPair, LngLatPair] | null;
+  /** Shape count per class name. */
+  classCounts: Record<string, number>;
+  /** Seconds per model step, as written ("fetch_s", "infer_s", ...). */
+  timings: Record<string, number>;
 }
 
 export interface ApiError {

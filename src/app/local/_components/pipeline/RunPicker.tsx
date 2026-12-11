@@ -12,7 +12,7 @@ function statusChip(run: BoardRun) {
 
 function Fact({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
-    <span className="text-xs text-muted-foreground" title={title}>
+    <span className="min-w-0 max-w-full break-all text-xs text-muted-foreground" title={title}>
       {label} <span className="font-medium text-foreground">{value}</span>
     </span>
   );
@@ -30,13 +30,13 @@ export default function RunPicker({
   onSelect: (id: string) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <label className="flex items-center gap-2 text-sm">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+      <label className="flex min-w-0 max-w-full items-center gap-2 text-sm">
         <span className="text-muted-foreground">Run</span>
         <select
           value={selected ?? ""}
           onChange={(e) => onSelect(e.target.value)}
-          className="max-w-md rounded border border-border bg-card px-2 py-1 text-sm"
+          className="min-w-0 max-w-full rounded border border-border bg-card px-2 py-1 text-sm"
         >
           {runs.map((r) => (
             <option key={r.id} value={r.id}>

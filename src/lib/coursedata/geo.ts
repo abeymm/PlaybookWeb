@@ -64,6 +64,26 @@ export function closeRing(ring: LngLat[]): LngLat[] {
   return fx === lx && fy === ly ? ring : [...ring, [fx, fy]];
 }
 
+/**
+ * Pipeline hole-file point `[lat, lng]` -> GeoJSON `[lng, lat]`. Returns null (never throws) for anything that is not
+ * exactly two finite numbers, the same "skip it" treatment `bboxOfLngLats` gives a bad point. No range check here.
+ */
+export function latLngPairToLngLat(p: ReadonlyArray<unknown>): LngLat | null {
+  if (!Array.isArray(p) || p.length !== 2) return null;
+  const [lat, lng] = p;
+  if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return [lng, lat];
+}
+
+/** A hole-file ring of `[lat, lng]` pairs -> a closed `[lng, lat]` ring. Bad pairs are dropped. */
+export function latLngRingToLngLats(ring: ReadonlyArray<unknown>): LngLat[] {
+  const pts = ring.flatMap((p) => {
+    const q = Array.isArray(p) ? latLngPairToLngLat(p) : null;
+    return q ? [q] : [];
+  });
+  return closeRing(pts);
+}
+
 // --------------------------------------------------------------------------
 // Boundary (nested, view-only) — flatten to terminal rings for rendering.
 // Mirrors validate_coursedata.py:iter_rings — walk down until [num,num] pairs.

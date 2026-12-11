@@ -6,6 +6,8 @@ import {
   coordsToRing,
   ringToCoords,
   closeRing,
+  latLngPairToLngLat,
+  latLngRingToLngLats,
   boundaryRings,
   ringLooksSwapped,
   ringLooksSwappedVsCourse,
@@ -129,5 +131,24 @@ describe("geo — courseKey ⇄ osmId (T5, one shared definition)", () => {
 
   it("B1.4 multi-course suffix survives the reverse (only the leading type token is un-dashed)", () => {
     expect(osmIdFromKey("way-123-hole1-sub")).toBe("way/123-hole1-sub");
+  });
+});
+
+describe("geo — hole-file [lat,lng] pairs", () => {
+  it("swaps a known [lat,lng] pair into [lng,lat]", () => {
+    expect(latLngPairToLngLat([37.4292, -122.4301])).toEqual([-122.4301, 37.4292]);
+  });
+  it("returns null for a short, non-numeric or non-finite pair", () => {
+    expect(latLngPairToLngLat([1])).toBeNull();
+    expect(latLngPairToLngLat([1, 2, 3])).toBeNull();
+    expect(latLngPairToLngLat([1, Number.NaN])).toBeNull();
+    expect(latLngPairToLngLat([Infinity, 1])).toBeNull();
+    expect(latLngPairToLngLat(["1", 2] as unknown as number[])).toBeNull();
+  });
+  it("maps a ring to [lng,lat] and closes it", () => {
+    expect(latLngRingToLngLats([[1, 10], [2, 20], [3, 30]])).toEqual([[10, 1], [20, 2], [30, 3], [10, 1]]);
+  });
+  it("leaves an already closed ring closed once, and drops bad points", () => {
+    expect(latLngRingToLngLats([[1, 10], [2, 20], [Number.NaN, 5], [1, 10]])).toEqual([[10, 1], [20, 2], [10, 1]]);
   });
 });

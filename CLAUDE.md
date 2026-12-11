@@ -258,8 +258,9 @@ src/app/local/
   api/pipeline/runs                        GET   run folders under $LOCAL_PIPELINE_RUNS_ROOT (live first, then newest change)
   api/pipeline/board                       GET ?run=<id>   the run board: counts, eta, Pending / Current / Completed (400 bad id shape, 404 id not listed)
   api/pipeline/log                         GET ?run=<id>&key=<key>   last 12 KB of the attempt log, vendor ids hidden (withheld when the id to hide is unknown)
+  api/pipeline/hole  GET ?run=<id>&key=<key>&n=<hole>  one hole's shapes from the hole file (raw model output), [lng, lat] order, picked fields only (404 "hole not ready")
   pipeline      page /local/pipeline: run board (run picker, three lanes Pending / Current / Completed, live cards with stage strip and hole grid, log tail); files `src/app/local/pipeline/page.tsx` and `src/app/local/_components/pipeline/`
-  (lib)  pipeline/  types (the contract with the page, no vendor ids) · paths (root from env, run-id guard, containment) · ledger (ledger.jsonl parser; ids split out) · runfile (run.json + running marker parsers) · stages (timing.json picker + stage strip) · holes (hole files done/kept) · worklist (CSV -> state + id) · redact (hide vendor ids in log text) · lanes (the board rules) · format (display helpers) — all pure + unit-tested; server.ts SERVER-ONLY fs/process reads with caches
+  (lib)  pipeline/  types (the contract with the page, no vendor ids) · paths (root from env, run-id guard, containment) · ledger (ledger.jsonl parser; ids split out) · runfile (run.json + running marker parsers) · stages (timing.json picker + stage strip) · holes (hole files done/kept) · holefile (hole-file reader) · worklist (CSV -> state + id) · redact (hide vendor ids in log text) · lanes (the board rules) · format (display helpers) — all pure + unit-tested; server.ts SERVER-ONLY fs/process reads with caches
   course/[key]/strategy/[runId]   page: strategy review/edit (holes | NAIP map with draggable shot targets | shot list, flags, rule changes); Save → PUT strategy, then "Rebuild book with this plan" → POST book with playbook + inputsDir; linked from BookPanel's run cards ("Review strategy", "edited plan" chip)
   _components/strategy/ StrategyApp · StrategyMap · HoleList · ShotPanel
   _components/          CoursePicker · RunPanel · ScorecardPanel · LocalCourseView (reuses admin CourseMap/mapdata/Panels + edit.ts)
@@ -312,8 +313,8 @@ folder. Private course data: nothing here touches `/admin`, S3 or Amplify. A sma
 
 **Pipeline console** (`/local/pipeline`) shows a batch run while it works. Setting: `LOCAL_PIPELINE_RUNS_ROOT` = absolute path of the
 data folder that holds the batch run folders one or two levels down (no default; the API answers 503 until set). Read only: it reads
-`state/run.json`, `state/ledger.jsonl`, `state/running/`, `logs/`, `runs/<key>/timing.json` and the NAMES of `runs/<key>/holes/` (never
-their content), and writes nothing. Vendor ids (ledger `golfapiId`, timing `golfapiLongId`, work list `golfapi_id`) never leave the
+`state/run.json`, `state/ledger.jsonl`, `state/running/`, `logs/`, `runs/<key>/timing.json` and the NAMES of `runs/<key>/holes/`, plus the content of ONE hole
+file per request for the hole map (`api/pipeline/hole`: picked fields only, points swapped to [lng, lat] in `lib/coursedata/geo.ts`), and writes nothing. Vendor ids (ledger `golfapiId`, timing `golfapiLongId`, work list `golfapi_id`) never leave the
 server: the types carry none, and log text is redacted (withheld when this course's id is unknown). A run whose `state` folder is a link is not listed. Main pass only for now; reprocess
 passes are ignored. Runs made before `state/run.json` existed show Completed only (no Pending list, no stage strip).
 

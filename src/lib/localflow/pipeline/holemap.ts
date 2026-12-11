@@ -1,0 +1,88 @@
+// holemap.ts — pure helpers that turn one HoleResponse into what the shared CourseMap draws (no React).
+// The GeoJSON shapes match mapdata.ts (toPolygonFC / centerlineFC): polygon props { fid, cls }, centerline props { kind }.
+
+import { ALL_CLASSES } from "@/lib/coursedata/featureTags";
+import type { Bbox } from "@/lib/coursedata/geo";
+import type { FeatureClass } from "@/lib/coursedata/types";
+import type { HoleProgress, HoleResponse } from "./types";
+
+/** Classes the map has a style for. Anything else is listed as text, never drawn. */
+export const STYLED_CLASSES: ReadonlySet<FeatureClass> = new Set(ALL_CLASSES);
+
+export interface HoleMapData {
+  polygonFC: GeoJSON.FeatureCollection;
+  centerlineFC: GeoJSON.FeatureCollection;
+  bbox: Bbox | null;
+  unstyled: { cls: string; count: number }[];
+}
+
+function isStyled(cls: string): cls is FeatureClass {
+  return (STYLED_CLASSES as ReadonlySet<string>).has(cls);
+}
+
+export function holeToMapData(hole: HoleResponse): HoleMapData {
+  const seen: Record<string, number> = {};
+  const unstyled = new Map<string, number>();
+  const features: GeoJSON.Feature[] = [];
+  for (const p of hole.polygons) {
+    if (!isStyled(p.cls)) {
+      unstyled.set(p.cls, (unstyled.get(p.cls) ?? 0) + 1);
+      continue;
+    }
+    if (p.rings.length === 0) continue;
+    const index = seen[p.cls] ?? 0;
+    seen[p.cls] = index + 1;
+    features.push({
+      type: "Feature",
+      properties: { fid: `h${hole.hole}-${p.cls}-${index}`, cls: p.cls },
+      geometry: { type: "Polygon", coordinates: p.rings },
+    });
+  }
+  const line: GeoJSON.Feature[] =
+    hole.centerline.length > 1
+      ? [{ type: "Feature", properties: { kind: "primary" }, geometry: { type: "LineString", coordinates: hole.centerline } }]
+      : [];
+  return {
+    polygonFC: { type: "FeatureCollection", features },
+    centerlineFC: { type: "FeatureCollection", features: line },
+    bbox: hole.bbox,
+    unstyled: [...unstyled].map(([cls, count]) => ({ cls, count })),
+  };
+}
+
+export type HoleShown = { n: number; from: "selected" | "latest" | "earlier" };
+
+/** The hole to draw: the user's pick if built, else the newest of this attempt, else the newest kept one. */
+export function pickHoleToShow({ selected, holes }: { selected: number | null; holes: HoleProgress }): HoleShown | null {
+  if (selected !== null && (holes.done.includes(selected) || holes.kept.includes(selected))) {
+    return { n: selected, from: "selected" };
+  }
+  if (holes.lastHole !== null) return { n: holes.lastHole, from: "latest" };
+  if (holes.lastKeptHole !== null) return { n: holes.lastKeptHole, from: "earlier" };
+  return null;
+}
+
+/** The smallest labeler or specialist confidence over all shapes, with its class; null when none is set. */
+export function lowestConfidence(hole: HoleResponse): { cls: string; value: number } | null {
+  let best: { cls: string; value: number } | null = null;
+  for (const p of hole.polygons) {
+    for (const v of [p.labeler, p.specialist]) {
+      if (v !== null && (best === null || v < best.value)) best = { cls: p.cls, value: v };
+    }
+  }
+  return best;
+}
+
+/** The key of one hole fetch: a fetch runs when it changes. `failedTick` is null normally, else the board poll stamp to retry at. */
+export function holeFetchKey({ run, key, attempt, n, failedTick }: { run: string; key: string; attempt: number; n: number; failedTick: string | null }): string {
+  return JSON.stringify(failedTick === null ? [run, key, attempt, n] : [run, key, attempt, n, failedTick]);
+}
+
+/**
+ * The `failedTick` to use now. `failure` is null while no fetch failed; else `stamp` is the board poll stamp when it failed
+ * and `tried` the tick that fetch used. A poll newer than the failure moves the tick to that poll; until then it stays put.
+ */
+export function nextFailedTick(failure: { stamp: string; tried: string | null } | null, pollStamp: string): string | null {
+  if (failure === null) return null;
+  return pollStamp !== failure.stamp ? pollStamp : failure.tried;
+}

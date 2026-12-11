@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { listRuns, loadBoard, loadLogTail, resetPipelineCaches, type ServerOpts } from "../server";
+import { listRuns, loadBoard, loadHole, loadLogTail, resetPipelineCaches, type ServerOpts } from "../server";
 import { K1, K2, K3, V1, V2, V3, LONG1, T0, T1, T2, makeRun, tempRoot, runFileJson, ledgerRow, marker, timingJson } from "./helpers";
 
 const NOW = Date.parse("2026-12-10T23:30:00+00:00");
@@ -94,7 +94,7 @@ describe("loadBoard", () => {
     expect(r.board.pending?.map((p) => p.key)).toEqual([K2]);
     expect(r.board.current[0]).toMatchObject({ key: K1, name: "Some Golf Links", stalled: false });
     expect(r.board.current[0].stages.map((s) => `${s.name}:${s.state}`)).toEqual(["seed:done", "generate:running", "osmfill:waiting", "cutout:off"]);
-    expect(r.board.current[0].holes).toEqual({ expected: 18, done: [1, 2], kept: [] });
+    expect(r.board.current[0].holes).toEqual({ expected: 18, done: [1, 2], kept: [], lastHole: 2, lastKeptHole: null });
     expect(r.board.run).toMatchObject({ id: "a", hasRunFile: true, workers: 2, gitCommit: "61dd85a", pass: null, live: true });
   });
   it("hole files older than the attempt are kept", () => {
@@ -310,5 +310,38 @@ describe("loadLogTail", () => {
     expect(r.log.tail!.length).toBeLessThanOrEqual(12_000);
     expect(r.log.tail!.startsWith("line ")).toBe(true);
     expect(r.log.tail).not.toMatch(/FAKE/);
+  });
+});
+
+describe("loadHole", () => {
+  const holeJson = { hole: 7, classes: { green: [[[[37.4, -122.4], [37.4, -122.39], [37.41, -122.39]]]] }, secretThing: "x", imagery: [{ kind: "naip" }] };
+  const mk = (files: Record<string, string> = { [`runs/${K1}/holes/05.json`]: JSON.stringify(holeJson) }) => makeRun(root, "a", { run: runFileJson(), ledger: [ledgerRow(K1)], files });
+  it("returns the hole with the requested number and the file's write time", () => {
+    const dir = mk();
+    const file = path.join(dir, "runs", K1, "holes", "05.json");
+    const when = new Date("2026-12-10T22:00:00.000Z");
+    fs.utimesSync(file, when, when);
+    const r = loadHole(root, "a", K1, 5, opts());
+    if (!r.ok) throw new Error(r.error);
+    expect(r.hole).toMatchObject({ key: K1, hole: 5, writtenAt: when.toISOString(), classCounts: { green: 1 } });
+    expect(JSON.stringify(r)).not.toMatch(/secretThing|imagery|FAKE-/);
+  });
+  it("404 hole not ready for a missing file, bad JSON, truncated JSON, wrong shape and a folder", () => {
+    mk({ [`runs/${K1}/holes/02.json`]: '{"classes": {"green": [[[[37.4, ', [`runs/${K1}/holes/03.json`]: "[1,2]", [`runs/${K1}/holes/04.json`]: "not json", [`runs/${K1}/holes/06.json/x`]: "{}" });
+    for (const n of [1, 2, 3, 4, 6]) expect(loadHole(root, "a", K1, n, opts()), String(n)).toEqual({ ok: false, status: 404, error: "hole not ready" });
+  });
+  it("404 for a symlinked hole file", () => {
+    const dir = mk();
+    const target = path.join(dir, "elsewhere.json");
+    fs.writeFileSync(target, JSON.stringify(holeJson));
+    fs.symlinkSync(target, path.join(dir, "runs", K1, "holes", "09.json"));
+    expect(loadHole(root, "a", K1, 9, opts())).toEqual({ ok: false, status: 404, error: "hole not ready" });
+  });
+  it("404 for an unlisted run, 400 for a bad hole number, key or run id", () => {
+    mk();
+    expect(loadHole(root, "zz", K1, 5, opts())).toMatchObject({ ok: false, status: 404 });
+    for (const n of [0, 100, 1.5, Number.NaN, -3]) expect(loadHole(root, "a", K1, n, opts()), String(n)).toMatchObject({ ok: false, status: 400 });
+    expect(loadHole(root, "a", "../x", 5, opts())).toMatchObject({ ok: false, status: 400 });
+    expect(loadHole(root, "../x", K1, 5, opts())).toMatchObject({ ok: false, status: 404 });
   });
 });

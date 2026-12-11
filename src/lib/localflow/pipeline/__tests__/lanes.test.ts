@@ -11,7 +11,7 @@ const row = (key: string, over: Partial<LedgerRow> = {}): LedgerRow => ({
 });
 const facts = (key: string): Facts => ({
   name: `N-${key.slice(0, 2)}`, state: "AZ", stages: [{ name: "seed", state: "running", seconds: null }],
-  holes: { expected: 18, done: [1], kept: [] },
+  holes: { expected: 18, done: [1], kept: [], lastHole: 1, lastKeptHole: null },
 });
 const NOW = Date.parse("2026-12-10T23:30:00+00:00");
 const input = (o: Partial<BoardInput>): BoardInput => ({ run: run(), rows: [], markers: [], driverAlive: true, now: NOW, facts, ...o });

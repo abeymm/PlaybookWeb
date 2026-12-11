@@ -14,11 +14,12 @@ import { getReviewRoot } from "@/lib/localflow/review/paths";
 import { holeProgress } from "./holes";
 import { buildBoard, type Facts } from "./lanes";
 import { parseLedger, type LedgerRow, type ParsedLedger } from "./ledger";
-import { holesDir, isValidRunId, ledgerPath, logPath, markerPath, runDir, runFilePath, runningDir, timingPath } from "./paths";
+import { parseHoleFile } from "./holefile";
+import { holeFilePath, holesDir, isValidHoleNumber, isValidRunId, ledgerPath, logPath, markerPath, runDir, runFilePath, runningDir, timingPath } from "./paths";
 import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
-import type { BoardResponse, BoardRun, LogResponse, RunListItem } from "./types";
+import type { BoardResponse, BoardRun, HoleResponse, LogResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
 
 export type Failure = { ok: false; status: number; error: string };
@@ -229,7 +230,7 @@ function makeFacts(root: string, id: string, run: RunFile | null, markers: Marke
   return (key) => {
     const state = wl.get(key)?.state ?? null;
     const m = byKey.get(key);
-    if (!m) return { name: nameFor(root, id, key, stamps.get(key) ?? null), state, stages: [], holes: { expected: null, done: [], kept: [] } };
+    if (!m) return { name: nameFor(root, id, key, stamps.get(key) ?? null), state, stages: [], holes: { expected: null, done: [], kept: [], lastHole: null, lastKeptHole: null } };
     const timing = readTiming(root, id, key);
     if (timing?.name) nameCache.set(`${root}\0${id}\0${key}`, { name: timing.name });
     const stages = run === null ? [] : stageCells({
@@ -342,4 +343,29 @@ export function loadLogTail(root: string, id: string, key: string, opts?: Server
   const text = readTail(file, LOG_TAIL_BYTES);
   if (text === null) return { ok: true, log: NO_LOG(key, attempt) };
   return { ok: true, log: { key, attempt, tail: redactIds(text, [...knownIds(ledger, wl), ...(longId ? [longId] : [])]), note: null } };
+}
+
+// ---- one hole's shapes ------------------------------------------------------------------------
+
+const NOT_READY = (): Failure => fail(404, "hole not ready");
+
+/** Read one hole file: one lstat (plain file only), one read; the write time is that file's own mtime. */
+function readHoleFile(file: string): { value: unknown; mtimeMs: number } | null {
+  const st = lstatOrNull(file);
+  if (!st || !st.isFile()) return null;
+  try {
+    return { value: JSON.parse(fs.readFileSync(file, "utf8")), mtimeMs: st.mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/** The shapes of one hole of a listed run. 404 "hole not ready" for a missing, linked, unreadable or unparsable file. */
+export function loadHole(root: string, id: string, key: string, n: number, opts?: ServerOpts): { ok: true; hole: HoleResponse } | Failure {
+  if (!isValidCourseKey(key)) return fail(400, "invalid course key");
+  if (!isValidHoleNumber(n)) return fail(400, "invalid hole number");
+  if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
+  const file = readHoleFile(holeFilePath(root, id, key, n));
+  const hole = file === null ? null : parseHoleFile(file.value, { key, hole: n, writtenAt: new Date(file.mtimeMs).toISOString() });
+  return hole === null ? NOT_READY() : { ok: true, hole };
 }

@@ -7,6 +7,7 @@ import {
   formatDuration,
   capRows,
   holeCells,
+  mapFacts,
   localTime,
   pickDefaultRun,
   pollMs,
@@ -167,5 +168,20 @@ describe("stageClass", () => {
   });
   it("gives an unknown state a neutral class", () => {
     expect(stageClass("mystery")).toBe(stageClass("waiting"));
+  });
+});
+
+describe("mapFacts", () => {
+  it("joins styled counts, also-line, centerline and confidence", () => {
+    const lines = mapFacts({
+      styled: { green: 1, bunker: 3 },
+      unstyled: [{ cls: "baseRough", count: 1 }, { cls: "building", count: 32 }],
+      centerlineSource: "model",
+      lowest: { cls: "tee", value: 0.456 },
+    });
+    expect(lines).toEqual(["bunker 3, green 1", "also: baseRough 1, building 32", "centerline: model", "lowest confidence 0.46 (tee)"]);
+  });
+  it("shows none and unknown", () => {
+    expect(mapFacts({ styled: {}, unstyled: [], centerlineSource: null, lowest: null })).toEqual(["no shapes", "centerline: none", "confidence: none"]);
   });
 });
