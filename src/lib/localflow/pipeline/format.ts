@@ -1,6 +1,6 @@
 // format.ts — pure helpers for the pipeline board page (no React, no browser APIs). Unit-tested.
 
-import type { BoardResponse, CompletedItem, HoleProgress, RunListItem } from "./types";
+import type { BoardResponse, CompletedItem, HoleProgress, QcFindingRow, RunListItem } from "./types";
 
 /** "45s", "12m 05s", "1h 03m"; "–" for null. Rounds to whole seconds first. */
 export function formatDuration(seconds: number | null): string {
@@ -44,10 +44,19 @@ export function pickDefaultRun(runs: RunListItem[], wanted: string | null): stri
   return best.id;
 }
 
+/** Poll interval while something is running, and the slow one. */
+export const LIVE_POLL_MS = 2000;
+export const SLOW_POLL_MS = 10000;
+
 /** 2000 ms while the run is live or a card is current; else 10000 ms. */
 export function pollMs(board: Pick<BoardResponse, "run" | "current"> | null): number {
-  if (board && (board.run.live || board.current.length > 0)) return 2000;
-  return 10000;
+  if (board && (board.run.live || board.current.length > 0)) return LIVE_POLL_MS;
+  return SLOW_POLL_MS;
+}
+
+/** The course page polls fast only for a course now running in a live run. */
+export function coursePollMs(detail: { run: { live: boolean }; lane: string } | null): number {
+  return detail && detail.run.live && detail.lane === "current" ? LIVE_POLL_MS : SLOW_POLL_MS;
 }
 
 export type CompletedFilter = "all" | "ok" | "failed" | "skipped" | "other";
@@ -121,4 +130,40 @@ export function mapFacts(f: {
   lines.push(`centerline: ${f.centerlineSource ?? "none"}`);
   lines.push(f.lowest ? `lowest confidence ${f.lowest.value.toFixed(2)} (${f.lowest.cls})` : "confidence: none");
   return lines;
+}
+
+/** The drill-down url of one course. The one place that builds it. */
+export function courseHref(runId: string, key: string, hole?: number): string {
+  const base = `/local/pipeline/course/${encodeURIComponent(key)}?run=${encodeURIComponent(runId)}`;
+  return hole === undefined ? base : `${base}&hole=${hole}`;
+}
+
+const TIMING_ORDER = ["fetch", "infer", "geom", "refine", "model", "conf"];
+
+function timingName(key: string): string {
+  return key.endsWith("_s") ? key.slice(0, -2) : key;
+}
+
+/** "fetch 1.7s · infer 0.7s": model step times in a stable order; unknown steps follow, alphabetically. */
+export function timingFacts(timings: Record<string, number>): string {
+  const rank = (name: string) => {
+    const i = TIMING_ORDER.indexOf(name);
+    return i === -1 ? TIMING_ORDER.length : i;
+  };
+  return Object.entries(timings)
+    .map(([k, v]) => ({ name: timingName(k), v }))
+    .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
+    .map(({ name, v }) => `${name} ${v.toFixed(1)}s`)
+    .join(" · ");
+}
+
+/** Consecutive findings with the same tier form one group; the given order is kept. */
+export function groupQcFindings(findings: QcFindingRow[]): { tier: string; items: QcFindingRow[] }[] {
+  const groups: { tier: string; items: QcFindingRow[] }[] = [];
+  for (const f of findings) {
+    const last = groups[groups.length - 1];
+    if (last && last.tier === f.tier) last.items.push(f);
+    else groups.push({ tier: f.tier, items: [f] });
+  }
+  return groups;
 }

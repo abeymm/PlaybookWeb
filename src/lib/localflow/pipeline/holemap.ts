@@ -86,3 +86,23 @@ export function nextFailedTick(failure: { stamp: string; tried: string | null } 
   if (failure === null) return null;
   return pollStamp !== failure.stamp ? pollStamp : failure.tried;
 }
+
+/** Sorted unique hole numbers that have a hole file (done or kept). */
+export function builtHoles(holes: Pick<HoleProgress, "done" | "kept">): number[] {
+  return [...new Set([...holes.done, ...holes.kept])].sort((a, b) => a - b);
+}
+
+/** The next (dir 1) or previous (dir -1) built hole; stays at the ends; the first built hole when `current` is null. */
+export function stepHole(built: number[], current: number | null, dir: 1 | -1): number | null {
+  if (built.length === 0) return null;
+  if (current === null) return built[0];
+  const next = dir === 1 ? built.find((n) => n > current) : [...built].reverse().find((n) => n < current);
+  return next ?? (built.includes(current) ? current : dir === 1 ? built[built.length - 1] : built[0]);
+}
+
+/** The `hole` url parameter as a built hole number (1 to 99), else null. */
+export function parseHoleParam(value: string | null, built: number[]): number | null {
+  if (value === null || !/^\d{1,2}$/.test(value)) return null;
+  const n = Number(value);
+  return built.includes(n) ? n : null;
+}

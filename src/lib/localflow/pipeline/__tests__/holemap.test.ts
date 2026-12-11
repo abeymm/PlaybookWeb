@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toPolygonFC, centerlineFC } from "@/app/admin/courses/[osmId]/_components/mapdata";
 import type { HoleProgress, HoleResponse } from "../types";
-import { holeFetchKey, holeToMapData, lowestConfidence, nextFailedTick, pickHoleToShow, STYLED_CLASSES } from "../holemap";
+import { builtHoles, holeFetchKey, parseHoleParam, stepHole, holeToMapData, lowestConfidence, nextFailedTick, pickHoleToShow, STYLED_CLASSES } from "../holemap";
 
 const RING: [number, number][] = [[-100, 40], [-100.001, 40], [-100.001, 40.001], [-100, 40]];
 const HOLE_RING: [number, number][] = [[-100.0002, 40.0002], [-100.0004, 40.0002], [-100.0004, 40.0004], [-100.0002, 40.0002]];
@@ -145,5 +145,47 @@ describe("nextFailedTick", () => {
   });
   it("moves to the new poll stamp after a poll arrived", () => {
     expect(nextFailedTick({ stamp: "t1", tried: null }, "t2")).toBe("t2");
+  });
+});
+
+describe("builtHoles", () => {
+  it("merges done and kept, sorted and unique", () => {
+    expect(builtHoles({ done: [5, 2], kept: [2, 9, 1] })).toEqual([1, 2, 5, 9]);
+  });
+  it("is empty with none", () => {
+    expect(builtHoles({ done: [], kept: [] })).toEqual([]);
+  });
+});
+
+describe("stepHole", () => {
+  const built = [2, 5, 9];
+  it("moves to the next and previous built hole", () => {
+    expect(stepHole(built, 5, 1)).toBe(9);
+    expect(stepHole(built, 5, -1)).toBe(2);
+  });
+  it("stays at the ends", () => {
+    expect(stepHole(built, 9, 1)).toBe(9);
+    expect(stepHole(built, 2, -1)).toBe(2);
+  });
+  it("starts at the first built hole when none is chosen", () => {
+    expect(stepHole(built, null, 1)).toBe(2);
+    expect(stepHole(built, null, -1)).toBe(2);
+  });
+  it("finds the nearest built hole when current is not built", () => {
+    expect(stepHole(built, 6, 1)).toBe(9);
+    expect(stepHole(built, 6, -1)).toBe(5);
+  });
+  it("returns null with no built holes", () => {
+    expect(stepHole([], null, 1)).toBeNull();
+  });
+});
+
+describe("parseHoleParam", () => {
+  const built = [1, 18];
+  it("accepts a built hole", () => {
+    expect(parseHoleParam("18", built)).toBe(18);
+  });
+  it("rejects junk, zero, 100, not built and null", () => {
+    for (const v of ["abc", "0", "100", "5", "1.5", "", "-1", "1e1", null]) expect(parseHoleParam(v, built)).toBeNull();
   });
 });

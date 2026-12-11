@@ -11,3 +11,11 @@ export function redactIds(text: string, ids: Iterable<string>): string {
   const flagged = text.replace(FLAG_VALUE, (_m, flag: string, sep: string) => `${flag}${sep}${HIDDEN}`);
   return usable.reduce((t, id) => t.split(id).join(HIDDEN), flagged);
 }
+
+const TOKEN = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
+const LONG_DIGIT_RUN = /\d{5}/;
+
+/** The value when it is a plain label (letters first, at most 64 characters, no run of 5 or more digits); else null. */
+export function safeToken(value: unknown): string | null {
+  return typeof value === "string" && TOKEN.test(value) && !LONG_DIGIT_RUN.test(value) ? value : null;
+}

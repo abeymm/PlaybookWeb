@@ -1,0 +1,157 @@
+// coursedetail.ts — pure: everything the course drill-down page shows, assembled from facts already read from disk.
+// Picked fields only; nothing read from disk is spread or passed through. Free text goes through the `redact` callbacks.
+
+import { buildBoard, startedAtOrAfter } from "./lanes";
+import { holeProgress } from "./holes";
+import type { LedgerRow } from "./ledger";
+import { safeToken } from "./redact";
+import type { Marker, RunFile } from "./runfile";
+import { stageCells, type Timing } from "./stages";
+import type { AttemptRow, CourseDetailResponse, CourseQc, HoleProgress, QcFindingRow, StageCell } from "./types";
+
+const MAX_FINDINGS = 200;
+const MAX_EVIDENCE = 300;
+const OTHER = "other";
+const TIER_ORDER = ["FAIL", "MAJOR", "MINOR", "INFO"];
+const EPOCH = "1970-01-01T00:00:00.000Z";
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+// ---- quality-check file -----------------------------------------------------------------------
+
+function pickHole(v: unknown): number | null {
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\d{1,3}$/.test(v) ? Number(v) : Number.NaN;
+  return Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
+}
+
+/** Redact, then cap at MAX_EVIDENCE characters (an ellipsis marks a cut). null when redact withholds the text. */
+function capEvidence(text: string, redact: (t: string) => string | null): string | null {
+  const hidden = redact(text);
+  if (hidden === null) return null;
+  const chars = Array.from(hidden);
+  return chars.length > MAX_EVIDENCE ? `${chars.slice(0, MAX_EVIDENCE).join("")}…` : hidden;
+}
+
+function pickFinding(v: unknown, redact: (t: string) => string | null): QcFindingRow | null {
+  if (!isObj(v) || typeof v.code !== "string" || v.code === "" || typeof v.tier !== "string" || v.tier === "") return null;
+  return {
+    tier: safeToken(v.tier) ?? OTHER, code: safeToken(v.code) ?? OTHER, hole: pickHole(v.hole),
+    evidence: typeof v.evidence === "string" ? capEvidence(v.evidence, redact) : null,
+  };
+}
+
+function pickPerTier(value: Record<string, unknown>): Record<string, number> {
+  const counts = isObj(value.counts) ? value.counts : null;
+  const per = counts && isObj(counts.perTier) ? counts.perTier : {};
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(per)) if (safeToken(k) !== null && typeof n === "number" && Number.isFinite(n)) out[k] = n;
+  return out;
+}
+
+function tierRank(tier: string): number {
+  const i = TIER_ORDER.indexOf(tier);
+  return i < 0 ? TIER_ORDER.length : i;
+}
+
+function sortFindings(rows: QcFindingRow[]): QcFindingRow[] {
+  const holeKey = (h: number | null): number => (h === null ? Number.POSITIVE_INFINITY : h);
+  return rows
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => tierRank(a.f.tier) - tierRank(b.f.tier) || holeKey(a.f.hole) - holeKey(b.f.hole) || a.i - b.i)
+    .map((x) => x.f);
+}
+
+/**
+ * Pick verdict, per-tier counts and findings out of a parsed qc.json. null for a wrong shape.
+ * `redact` hides vendor ids in a finding's evidence; it returns null to withhold the text.
+ */
+export function pickQc(value: unknown, redact: (text: string) => string | null): CourseQc | null {
+  if (!isObj(value)) return null;
+  const hasShape = Array.isArray(value.findings) || isObj(value.counts) || typeof value.verdict === "string";
+  if (!hasShape) return null;
+  const list = Array.isArray(value.findings) ? value.findings : [];
+  const picked = sortFindings(list.flatMap((f) => { const r = pickFinding(f, redact); return r ? [r] : []; }));
+  return {
+    verdict: safeToken(value.verdict), perTier: pickPerTier(value),
+    findings: picked.slice(0, MAX_FINDINGS), findingsTotal: picked.length,
+  };
+}
+
+// ---- attempts ---------------------------------------------------------------------------------
+
+/**
+ * This course's ledger rows in reverse file order (last written first), the board's order: its row is the last one.
+ * `failureClass`: a plain token as is; else through `redact` (which returns null when this course's id is unknown).
+ */
+export function attemptRows(rows: LedgerRow[], opts: { startedAt: string | null; redact: (text: string) => string | null }): AttemptRow[] {
+  return [...rows].reverse().map((r) => ({
+    attempt: r.attempt, startedAt: r.started, endedAt: r.ended, seconds: r.seconds, status: safeToken(r.status) ?? OTHER,
+    failureClass: r.failureClass === null ? null : (safeToken(r.failureClass) ?? opts.redact(r.failureClass)),
+    thisStart: startedAtOrAfter(r.started, opts.startedAt),
+  }));
+}
+
+// ---- assembly ---------------------------------------------------------------------------------
+
+export interface CourseFacts {
+  runId: string;
+  /** The driver process of the run is alive (for the run header). */
+  live: boolean;
+  run: RunFile | null;
+  key: string;
+  name: string | null;
+  state: string | null;
+  marker: Marker | null;
+  driverAlive: boolean;
+  /** Ledger rows; rows of other keys are ignored. */
+  rows: LedgerRow[];
+  timing: Timing | null;
+  holeFiles: { name: string; mtimeMs: number }[];
+  qc: CourseQc | null;
+  hasLog: boolean;
+  /** Epoch milliseconds. */
+  now: number;
+  /** Hides vendor ids in `failureClass` text that is not a plain token; returns null to withhold (own id unknown). */
+  redact: (text: string) => string | null;
+}
+
+/** The lane via the board's own rule: build a one-course board and see where the course lands. */
+function laneOf(f: CourseFacts, rows: LedgerRow[]): { lane: CourseDetailResponse["lane"]; stalled: boolean } {
+  const run = f.run === null ? null : { ...f.run, toRun: f.run.toRun.filter((k) => k === f.key), skipped: f.run.skipped.filter((s) => s.key === f.key) };
+  const empty: HoleProgress = { expected: null, done: [], kept: [], lastHole: null, lastKeptHole: null };
+  const board = buildBoard({
+    run, rows, markers: f.marker ? [f.marker] : [], driverAlive: f.driverAlive, now: f.now,
+    facts: () => ({ name: null, state: null, stages: [], holes: empty }),
+  });
+  if (board.current.length > 0) return { lane: "current", stalled: board.current[0].stalled };
+  if (board.pending?.length) return { lane: "pending", stalled: false };
+  return { lane: board.completed.length > 0 ? "completed" : "unknown", stalled: false };
+}
+
+function stageStrip(f: CourseFacts, attemptStart: string | null): StageCell[] {
+  const running = f.marker !== null && f.driverAlive;
+  if (f.run === null || (f.timing === null && !running)) return [];
+  const cells = stageCells({
+    stageOrder: f.run.stageOrder, optionalStages: f.run.optionalStages, stagesArg: f.run.stagesArg, defaultStages: f.run.defaultStages,
+    courseRunFlags: f.run.courseRunFlags, timing: f.timing, attemptStartedAt: attemptStart ?? EPOCH,
+  });
+  return running ? cells : cells.map((c) => (c.state === "running" ? { ...c, state: "waiting" } : c));
+}
+
+/** The board's row is the last written; a skip row (attempt 0) has no attempt. */
+const headerAttempt = (last: AttemptRow | undefined): number | null => (last !== undefined && last.attempt >= 1 ? last.attempt : null);
+
+/** Assemble the drill-down response from facts already read. The lane rule is the board's (`buildBoard`). */
+export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
+  const rows = f.rows.filter((r) => r.key === f.key);
+  const attempts = attemptRows(rows, { startedAt: f.run?.startedAt ?? null, redact: f.redact });
+  const { lane, stalled } = laneOf(f, rows);
+  const attemptStart = f.marker?.started ?? attempts.find((a) => a.startedAt !== null)?.startedAt ?? null;
+  const startMs = attemptStart === null || !Number.isFinite(Date.parse(attemptStart)) ? Number.POSITIVE_INFINITY : Date.parse(attemptStart);
+  return {
+    run: { id: f.runId, live: f.live, hasRunFile: f.run !== null }, key: f.key, name: f.name, state: f.state, lane, stalled,
+    attempt: f.marker ? f.marker.attempt : headerAttempt(attempts[0]), runningSince: f.marker?.started ?? null, attempts,
+    stages: stageStrip(f, attemptStart), holes: holeProgress(f.holeFiles, startMs, f.timing?.holes ?? null), qc: f.qc,
+    hasLog: f.hasLog, generatedAt: new Date(f.now).toISOString(),
+  };
+}

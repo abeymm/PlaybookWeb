@@ -11,15 +11,16 @@ import os from "node:os";
 import path from "node:path";
 import { isValidCourseKey } from "@/lib/localflow/config";
 import { getReviewRoot } from "@/lib/localflow/review/paths";
-import { holeProgress } from "./holes";
+import { buildCourseDetail, pickQc } from "./coursedetail";
 import { buildBoard, type Facts } from "./lanes";
 import { parseLedger, type LedgerRow, type ParsedLedger } from "./ledger";
 import { parseHoleFile } from "./holefile";
-import { holeFilePath, holesDir, isValidHoleNumber, isValidRunId, ledgerPath, logPath, markerPath, runDir, runFilePath, runningDir, timingPath } from "./paths";
+import { holeFilePath, holesDir, isValidHoleNumber, isValidRunId, ledgerPath, logPath, markerPath, qcFilePath, courseDir, runDir, runFilePath, runningDir, timingPath } from "./paths";
 import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
-import type { BoardResponse, BoardRun, HoleResponse, LogResponse, RunListItem } from "./types";
+import { holeProgress } from "./holes";
+import type { BoardResponse, BoardRun, CourseDetailResponse, HoleResponse, LogResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
 
 export type Failure = { ok: false; status: number; error: string };
@@ -368,4 +369,46 @@ export function loadHole(root: string, id: string, key: string, n: number, opts?
   const file = readHoleFile(holeFilePath(root, id, key, n));
   const hole = file === null ? null : parseHoleFile(file.value, { key, hole: n, writtenAt: new Date(file.mtimeMs).toISOString() });
   return hole === null ? NOT_READY() : { ok: true, hole };
+}
+
+// ---- one course's drill-down ------------------------------------------------------------------
+
+/** True when the run has any record of the key: a marker, a ledger row, the start's list, a skip, or a `runs/<key>` folder. */
+function hasRecord(root: string, id: string, key: string, run: RunFile | null, markers: Marker[], rows: LedgerRow[]): boolean {
+  return markers.some((m) => m.key === key) || rows.some((r) => r.key === key) || run?.toRun.includes(key) === true
+    || run?.skipped.some((s) => s.key === key) === true || isRealDir(courseDir(root, id, key));
+}
+
+/** The course's own id is unknown (or too short to hide): its log, quality-check evidence and non-token failure text are withheld. */
+function ownIdKnown(key: string, ledger: ParsedLedger, wl: Map<string, WorklistEntry>): boolean {
+  const own = ledger.vendorIds.get(key) ?? wl.get(key)?.vendorId ?? null;
+  return own !== null && own.length >= 4;
+}
+
+/** The drill-down of one course of a listed run. 404 for an unlisted run, and 404 "course not found" without any record of the key. */
+export function loadCourseDetail(root: string, id: string, key: string, opts?: ServerOpts): { ok: true; course: CourseDetailResponse } | Failure {
+  const c = ctxOf(opts);
+  if (!isValidCourseKey(key)) return fail(400, "invalid course key");
+  if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
+  const run = readRun(root, id);
+  const ledger = readLedger(ledgerPath(root, id));
+  const markers = readMarkers(root, id);
+  if (!hasRecord(root, id, key, run, markers, ledger.rows)) return fail(404, "course not found");
+  const wl = loadWorklist(root, run).map;
+  const timingRaw = readJsonFile(timingPath(root, id, key));
+  const timing = timingRaw === null ? null : parseTiming(timingRaw);
+  const longId = timingVendorId(timingRaw);
+  const ids = [...knownIds(ledger, wl), ...(longId ? [longId] : [])];
+  const hide = (t: string): string => redactIds(t, ids);
+  const hideOwn = ownIdKnown(key, ledger, wl) ? hide : (): string | null => null;
+  const qc = pickQc(readJsonFile(qcFilePath(root, id, key)), hideOwn);
+  const live = driverAlive(run, c);
+  const attempt = attemptFor(key, markers, ledger);
+  const logFile = attempt >= 1 ? logPath(root, id, key, attempt) : null;
+  const course = buildCourseDetail({
+    runId: id, live, run, key, name: timing?.name ?? null, state: wl.get(key)?.state ?? null, marker: markers.find((m) => m.key === key) ?? null,
+    driverAlive: live, rows: ledger.rows, timing, holeFiles: listHoles(root, id, key), qc, hasLog: logFile !== null && isRealFile(logFile),
+    now: c.now(), redact: hideOwn,
+  });
+  return { ok: true, course };
 }

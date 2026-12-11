@@ -3,55 +3,11 @@
 // HoleMap — the last hole built, drawn read-only on the shared admin CourseMap (raw model output).
 // Each card has its own map instance. The map box is only mounted while a hole exists and the map is shown.
 
-import { memo, useCallback, useMemo, useState } from "react";
-import dynamic from "next/dynamic";
-import type { FeatureClass } from "@/lib/coursedata/types";
-import { mapFacts } from "@/lib/localflow/pipeline/format";
-import { holeToMapData, lowestConfidence, pickHoleToShow, STYLED_CLASSES, type HoleMapData } from "@/lib/localflow/pipeline/holemap";
-import type { CurrentCard, HoleResponse } from "@/lib/localflow/pipeline/types";
+import { useCallback, useMemo, useState } from "react";
+import { holeToMapData, pickHoleToShow } from "@/lib/localflow/pipeline/holemap";
+import type { CurrentCard } from "@/lib/localflow/pipeline/types";
+import { Facts, MapView } from "./MapView";
 import { useHoleData } from "./useHoleData";
-
-const CourseMap = dynamic(() => import("@/app/admin/courses/[osmId]/_components/CourseMap"), {
-  ssr: false,
-  loading: () => <div className="flex h-full items-center justify-center bg-black text-xs text-white/60">Loading map…</div>,
-});
-
-const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-const VISIBLE: Set<FeatureClass> = new Set(STYLED_CLASSES);
-const noop = () => undefined;
-
-const MapView = memo(function MapView({ data, basemap, onNaipError }: { data: HoleMapData; basemap: "naip" | "osm"; onNaipError: () => void }) {
-  return (
-    <CourseMap
-      mlgenFC={data.polygonFC}
-      legacyFC={EMPTY_FC}
-      centerlineFC={data.centerlineFC}
-      boundaryFC={EMPTY_FC}
-      bbox={data.bbox}
-      visibleClasses={VISIBLE}
-      rendition="mlgen"
-      diff={false}
-      basemap={basemap}
-      selectedFid={null}
-      editMode="view"
-      drawClass="green"
-      onSelectFeature={noop}
-      onGeometryChange={noop}
-      onDrawComplete={noop}
-      onNaipError={onNaipError}
-    />
-  );
-});
-
-function Facts({ hole, data }: { hole: HoleResponse; data: HoleMapData }) {
-  const styled: Record<string, number> = {};
-  for (const f of data.polygonFC.features) {
-    const cls = String(f.properties?.cls);
-    styled[cls] = (styled[cls] ?? 0) + 1;
-  }
-  const lines = mapFacts({ styled, unstyled: data.unstyled, centerlineSource: hole.centerlineSource, lowest: lowestConfidence(hole) });
-  return <p className="text-[11px] text-muted-foreground">{lines.join(" · ")}</p>;
-}
 
 export default function HoleMap({
   card,

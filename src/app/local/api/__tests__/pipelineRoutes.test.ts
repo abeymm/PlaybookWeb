@@ -3,8 +3,9 @@ import { GET as runsGET } from "../pipeline/runs/route";
 import { GET as boardGET } from "../pipeline/board/route";
 import { GET as logGET } from "../pipeline/log/route";
 import { GET as holeGET } from "../pipeline/hole/route";
+import { GET as courseGET } from "../pipeline/course/route";
 import { resetPipelineCaches } from "@/lib/localflow/pipeline/server";
-import { K1, K2, makeRun, tempRoot, runFileJson, ledgerRow, marker, V1 } from "@/lib/localflow/pipeline/__tests__/helpers";
+import { K1, K2, K3, makeRun, tempRoot, runFileJson, ledgerRow, marker, V1 } from "@/lib/localflow/pipeline/__tests__/helpers";
 
 const U = "http://localhost:3000/local/api/pipeline/x";
 const get = (qs = "", host = "localhost:3000") => new Request(U + qs, { headers: { host } });
@@ -19,6 +20,7 @@ describe("every pipeline handler is gated", () => {
     expect((await boardGET(get(q({ run: "a" })))).status).toBe(404);
     expect((await logGET(get(q({ run: "a", key: K1 })))).status).toBe(404);
     expect((await holeGET(get(q({ run: "a", key: K1, n: "1" })))).status).toBe(404);
+    expect((await courseGET(get(q({ run: "a", key: K1 })))).status).toBe(404);
   });
   it("403 for a foreign host", async () => {
     vi.stubEnv("NODE_ENV", "development");
@@ -26,6 +28,7 @@ describe("every pipeline handler is gated", () => {
     expect((await boardGET(get(q({ run: "a" }), "192.168.1.5:3000"))).status).toBe(403);
     expect((await logGET(get(q({ run: "a", key: K1 }), "evil.example"))).status).toBe(403);
     expect((await holeGET(get(q({ run: "a", key: K1, n: "1" }), "evil.example"))).status).toBe(403);
+    expect((await courseGET(get(q({ run: "a", key: K1 }), "evil.example"))).status).toBe(403);
   });
 });
 
@@ -86,7 +89,7 @@ describe("with a root", () => {
     expect((await logGET(get(q({ run: "nope", key: K1 })))).status).toBe(404);
   });
   it("every pipeline route exports only GET", async () => {
-    const mods = [await import("../pipeline/runs/route"), await import("../pipeline/board/route"), await import("../pipeline/log/route"), await import("../pipeline/hole/route")];
+    const mods = [await import("../pipeline/runs/route"), await import("../pipeline/board/route"), await import("../pipeline/log/route"), await import("../pipeline/hole/route"), await import("../pipeline/course/route")];
     for (const mod of mods) {
       const m = mod as Record<string, unknown>;
       expect(typeof m.GET).toBe("function");
@@ -119,6 +122,25 @@ describe("with a root", () => {
     for (const n of ["0", "100", "1.5", "abc", "", "-1", "../1", "1e1", " 5", "05x"]) expect((await holeGET(get(q({ run: "grp/a", key: K1, n })))).status, `n=${n}`).toBe(400);
     expect((await holeGET(get(q({ run: "grp/a", key: K1 })))).status).toBe(400);
     expect((await holeGET(get(q({ run: "nope", key: K1, n: "1" })))).status).toBe(404);
+  });
+  it("course: happy path, no-store, no vendor id", async () => {
+    makeRun(root, "grp/a", { files: { [`runs/${K1}/qc.json`]: JSON.stringify({ verdict: "ACCEPT", findings: [{ code: "A", tier: "INFO", hole: 2, evidence: `id ${V1}` }] }) } });
+    const res = await courseGET(get(q({ run: "grp/a", key: K1 })));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = await res.json();
+    expect(body).toMatchObject({ key: K1, lane: "current", qc: { verdict: "ACCEPT" } });
+    expect(JSON.stringify(body)).not.toContain("FAKE-");
+  });
+  it("course: 400 for a bad key or run shape, 404 for an unlisted run or unknown course", async () => {
+    expect((await courseGET(get(q({ run: "grp/a", key: "../x" })))).status).toBe(400);
+    expect((await courseGET(get(q({ run: "grp/a" })))).status).toBe(400);
+    for (const run of ["../x", "/etc", "a/b/c", "", "grp/../x"]) expect((await courseGET(get(q({ run, key: K1 })))).status, run).toBe(400);
+    expect((await courseGET(get(q({ key: K1 })))).status).toBe(400);
+    expect((await courseGET(get(q({ run: "nope", key: K1 })))).status).toBe(404);
+    const res = await courseGET(get(q({ run: "grp/a", key: K3 })));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "course not found" });
   });
   it("an odd key in run.json still gives a 200 board", async () => {
     makeRun(root, "odd", { run: runFileJson({ toRun: [K1, "../x"] }) });

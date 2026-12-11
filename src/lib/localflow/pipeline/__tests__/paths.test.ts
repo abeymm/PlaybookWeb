@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import path from "node:path";
-import { getRunsRoot, isValidRunId, runDir, runFilePath, ledgerPath, runningDir, markerPath, timingPath, holesDir, holeFilePath, logPath } from "../paths";
+import { getRunsRoot, isValidRunId, runDir, runFilePath, ledgerPath, runningDir, markerPath, timingPath, qcFilePath, holesDir, holeFilePath, logPath } from "../paths";
 import { K1 } from "./helpers";
 
 describe("getRunsRoot", () => {
@@ -29,6 +29,9 @@ describe("path builders", () => {
     expect(markerPath(root, "a", K1)).toBe(path.join("/data/a/state/running", `${K1}.json`));
     expect(timingPath(root, "a", K1)).toBe(path.join("/data/a/runs", K1, "timing.json"));
     expect(holesDir(root, "a", K1)).toBe(path.join("/data/a/runs", K1, "holes"));
+    expect(qcFilePath(root, "a", K1)).toBe(path.join("/data/a/runs", K1, "qc.json"));
+    expect(() => qcFilePath(root, "a", "../x")).toThrow();
+    expect(() => qcFilePath(root, "../x", K1)).toThrow();
     expect(logPath(root, "a", K1, 3)).toBe(path.join("/data/a/logs", `${K1}.attempt3.log`));
   });
   it("throws on a bad id, key or attempt", () => {

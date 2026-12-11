@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { listRuns, loadBoard, loadHole, loadLogTail, resetPipelineCaches, type ServerOpts } from "../server";
+import { listRuns, loadBoard, loadCourseDetail, loadHole, loadLogTail, resetPipelineCaches, type ServerOpts } from "../server";
 import { K1, K2, K3, V1, V2, V3, LONG1, T0, T1, T2, makeRun, tempRoot, runFileJson, ledgerRow, marker, timingJson } from "./helpers";
 
 const NOW = Date.parse("2026-12-10T23:30:00+00:00");
@@ -343,5 +343,152 @@ describe("loadHole", () => {
     for (const n of [0, 100, 1.5, Number.NaN, -3]) expect(loadHole(root, "a", K1, n, opts()), String(n)).toMatchObject({ ok: false, status: 400 });
     expect(loadHole(root, "a", "../x", 5, opts())).toMatchObject({ ok: false, status: 400 });
     expect(loadHole(root, "../x", K1, 5, opts())).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
+describe("loadCourseDetail", () => {
+  const qcJson = {
+    verdict: "ACCEPT-minor", counts: { perTier: { MINOR: 1, INFO: 1 } },
+    findings: [
+      { code: "A", tier: "INFO", hole: "5", evidence: `tee ${V1} and ${LONG1}` },
+      { code: "B", tier: "MINOR", hole: null, evidence: "course level" },
+    ],
+  };
+  const mk = (over: Parameters<typeof makeRun>[2] = {}) =>
+    makeRun(root, "a", {
+      run: runFileJson({ toRun: [K1, K2] }), ledger: [ledgerRow(K1, { status: "failed", failureClass: `boom ${V1}` })],
+      timing: { [K1]: timingJson(K1, { seed: T2 }) }, holes: { [K1]: ["01.json", "02.json"] },
+      files: { [`runs/${K1}/qc.json`]: JSON.stringify(qcJson) }, logs: { [`${K1}.attempt1.log`]: "x" }, ...over,
+    });
+  const ok = (r: ReturnType<typeof loadCourseDetail>) => {
+    if (!r.ok) throw new Error(r.error);
+    return r.course;
+  };
+
+  it("assembles a completed course with qc, holes, log flag and name", () => {
+    mk();
+    const d = ok(loadCourseDetail(root, "a", K1, opts()));
+    expect(d).toMatchObject({ lane: "completed", name: "Some Golf Links", attempt: 1, hasLog: true, run: { id: "a", hasRunFile: true } });
+    expect(d.holes.expected).toBe(18);
+    expect(d.attempts[0]).toMatchObject({ status: "failed", failureClass: "boom <id hidden>", thisStart: true });
+    expect(d.qc?.findings.map((f) => f.code)).toEqual(["B", "A"]);
+    expect(d.qc?.findings[1]).toMatchObject({ hole: 5, evidence: "tee <id hidden> and <id hidden>" });
+  });
+  it("no vendor id anywhere in the response", () => {
+    mk();
+    const text = JSON.stringify(ok(loadCourseDetail(root, "a", K1, opts())));
+    for (const id of [V1, LONG1, "FAKE-"]) expect(text).not.toContain(id);
+  });
+  it("no id in verdict, code, tier, perTier key, status or failureClass, nor other courses' ids in evidence", () => {
+    const X = ["ID-1010101", "ID-2020202", "ID-3030303", "ID-4040404", "ID-5050505", "ID-6060606"];
+    const leaky = {
+      verdict: `REJECT ${X[0]}`, counts: { perTier: { [`T ${X[1]}`]: 1, [`U ${X[5]}`]: 1, FAIL: 2 } },
+      findings: [
+        { code: `C ${X[2]}`, tier: `T ${X[3]}`, hole: 1, evidence: `other ${V2} and ${V3} and ${LONG1}` },
+        { code: "OK_CODE", tier: "INFO", hole: 2, evidence: `own ${V1}` },
+      ],
+    };
+    mk({
+      ledger: [
+        ledgerRow(K1, { status: `st ${X[4]}`, failureClass: `fc ${V2} ${V1}` }),
+        ledgerRow(K2, { golfapiId: V2 }), ledgerRow(K3, { golfapiId: V3 }),
+      ],
+      files: { [`runs/${K1}/qc.json`]: JSON.stringify(leaky) },
+    });
+    const d = ok(loadCourseDetail(root, "a", K1, opts()));
+    const text = JSON.stringify(d);
+    for (const id of [V1, V2, V3, LONG1, "FAKE-", ...X]) expect(text, id).not.toContain(id);
+    expect(d.qc).toMatchObject({ verdict: null, perTier: { FAIL: 2 } });
+    expect(d.qc?.findings.map((f) => f.code)).toEqual(["OK_CODE", "other"]);
+    expect(d.attempts[0].status).toBe("other");
+  });
+  it("own id unknown: failureClass text with an id is withheld, a plain token still shows", () => {
+    for (const [fc, expected] of [["api 987654 failed", null], ["interrupted", "interrupted"]] as const) {
+      resetPipelineCaches();
+      mk({ ledger: [ledgerRow(K1, { golfapiId: undefined, status: "failed", failureClass: fc })] });
+      const d = ok(loadCourseDetail(root, "a", K1, opts()));
+      expect(d.attempts[0].failureClass).toBe(expected);
+      expect(JSON.stringify(d)).not.toContain("987654");
+    }
+  });
+  it("withholds evidence when this course's id is unknown (no ledger id, no work list)", () => {
+    mk({ ledger: [ledgerRow(K1, { golfapiId: undefined })] });
+    const d = ok(loadCourseDetail(root, "a", K1, opts()));
+    expect(d.qc?.findings.map((f) => f.evidence)).toEqual([null, null]);
+    expect(d.qc?.findings).toHaveLength(2);
+  });
+  it("a running course is current with its marker attempt and a running cell", () => {
+    mk({ markers: { [K1]: marker(K1, { attempt: 2, started: T2 }) } });
+    const d = ok(loadCourseDetail(root, "a", K1, opts()));
+    expect(d).toMatchObject({ lane: "current", attempt: 2, runningSince: T2, stalled: false });
+  });
+  it("stalled when the driver is not alive", () => {
+    mk({ markers: { [K1]: marker(K1) } });
+    const d = ok(loadCourseDetail(root, "a", K1, opts({ isAlive: () => false })));
+    expect(d).toMatchObject({ lane: "current", stalled: true });
+    expect(d.stages.map((s) => s.state)).not.toContain("running");
+  });
+  it("pending: a key in toRun without rows and files", () => {
+    mk();
+    expect(ok(loadCourseDetail(root, "a", K2, opts()))).toMatchObject({ lane: "pending", attempts: [], stages: [], qc: null, hasLog: false });
+  });
+  it("unknown: only a runs folder", () => {
+    mk({ files: { [`runs/${K3}/note.txt`]: "x" } });
+    expect(ok(loadCourseDetail(root, "a", K3, opts()))).toMatchObject({ lane: "unknown" });
+  });
+  it("404 course not found when the run has no record at all", () => {
+    mk();
+    expect(loadCourseDetail(root, "a", K3, opts())).toEqual({ ok: false, status: 404, error: "course not found" });
+  });
+  it("404 for an unlisted run, 400 for a bad key", () => {
+    mk();
+    expect(loadCourseDetail(root, "zz", K1, opts())).toMatchObject({ ok: false, status: 404, error: "no such run" });
+    expect(loadCourseDetail(root, "a", "../x", opts())).toMatchObject({ ok: false, status: 400 });
+  });
+  it("qc is null for a missing, broken, wrong-shaped, folder or symlinked file", () => {
+    for (const body of [null, "not json", "[1]", "{}"]) {
+      resetPipelineCaches();
+      const dir = mk({ files: body === null ? {} : { [`runs/${K1}/qc.json`]: body } });
+      expect(ok(loadCourseDetail(root, "a", K1, opts())).qc, String(body)).toBeNull();
+      fs.rmSync(path.join(dir, "runs", K1, "qc.json"), { force: true });
+    }
+  });
+  it("qc is null when qc.json is a directory", () => {
+    const dir = mk({ files: {} });
+    fs.mkdirSync(path.join(dir, "runs", K1, "qc.json"), { recursive: true });
+    expect(ok(loadCourseDetail(root, "a", K1, opts())).qc).toBeNull();
+  });
+  it("qc is null for a symlinked file", () => {
+    const dir = mk({ files: {} });
+    const target = path.join(dir, "elsewhere.json");
+    fs.writeFileSync(target, JSON.stringify(qcJson));
+    fs.symlinkSync(target, path.join(dir, "runs", K1, "qc.json"));
+    expect(ok(loadCourseDetail(root, "a", K1, opts())).qc).toBeNull();
+  });
+});
+
+describe("the drill-down agrees with the board", () => {
+  const K4 = "44444444-4444-4444-8444-444444444444";
+  it("same lane for every course, same status and attempt for completed ones", () => {
+    makeRun(root, "a", {
+      run: runFileJson({ toRun: [K1, K2, K3, K4] }),
+      ledger: [
+        ledgerRow(K1, { attempt: 1, status: "ok" }),
+        ledgerRow(K2, { attempt: 1, status: "failed", failureClass: "timeout", ended: T1 }),
+        ledgerRow(K2, { attempt: 2, status: "failed", failureClass: "timeout", ended: null }),
+      ],
+      markers: { [K4]: marker(K4) },
+    });
+    const board = (loadBoard(root, "a", opts()) as { board: { pending: { key: string }[]; current: { key: string }[]; completed: { key: string; status: string; attempt: number }[] } }).board;
+    const laneOnBoard = (k: string): string =>
+      board.completed.some((c) => c.key === k) ? "completed" : board.current.some((c) => c.key === k) ? "current" : board.pending.some((c) => c.key === k) ? "pending" : "unknown";
+    expect(([K1, K2, K3, K4]).map(laneOnBoard)).toEqual(["completed", "completed", "pending", "current"]);
+    for (const k of [K1, K2, K3, K4]) {
+      const r = loadCourseDetail(root, "a", k, opts());
+      if (!r.ok) throw new Error(r.error);
+      expect(r.course.lane, k).toBe(laneOnBoard(k));
+      const c = board.completed.find((x) => x.key === k);
+      if (c) expect([r.course.attempts[0].status, r.course.attempt], k).toEqual([c.status, c.attempt]);
+    }
   });
 });

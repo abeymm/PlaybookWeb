@@ -10,6 +10,7 @@ import {
   capRows,
   completedBucket,
   completedCounts,
+  courseHref,
   filterCompleted,
   formatDuration,
   localTime,
@@ -27,7 +28,7 @@ const FILTERS: { id: CompletedFilter; label: string }[] = [
   { id: "other", label: "Other" },
 ];
 
-const STATUS_CLASS: Record<string, string> = {
+export const STATUS_CLASS: Record<string, string> = {
   ok: "border-emerald-500 bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
   failed: "border-red-400 bg-red-100 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300",
   skipped: "border-border bg-muted text-muted-foreground",
@@ -40,10 +41,9 @@ function Row({ item, runId, linkable }: { item: CompletedItem; runId: string; li
   return (
     <li className={cn("flex flex-col gap-1 px-2 py-1.5 text-sm", !item.thisStart && "opacity-60")} title={item.thisStart ? undefined : "from an earlier start"}>
       <div className="flex items-center gap-2">
-        {linkable && item.status === "ok" ? (
-          <Link href={`/local/review/${encodeURIComponent(item.key)}`} className="min-w-0 flex-1 truncate underline" title={item.key}>{label}</Link>
-        ) : (
-          <span className="min-w-0 flex-1 truncate" title={item.key}>{label}</span>
+        <Link href={courseHref(runId, item.key)} className="min-w-0 flex-1 truncate underline" title={item.key}>{label}</Link>
+        {linkable && item.status === "ok" && (
+          <Link href={`/local/review/${encodeURIComponent(item.key)}`} className="shrink-0 text-xs text-muted-foreground underline" title="Open in review">review</Link>
         )}
         <Chip className={STATUS_CLASS[completedBucket(item.status)]}>{item.status}</Chip>
       </div>

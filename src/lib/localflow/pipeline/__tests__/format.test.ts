@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { BoardResponse, CompletedItem, RunListItem } from "../types";
+import type { BoardResponse, CompletedItem, QcFindingRow, RunListItem } from "../types";
 import {
   completedBucket,
+  coursePollMs,
+  courseHref,
+  groupQcFindings,
+  timingFacts,
   completedCounts,
   filterCompleted,
   formatDuration,
@@ -183,5 +187,58 @@ describe("mapFacts", () => {
   });
   it("shows none and unknown", () => {
     expect(mapFacts({ styled: {}, unstyled: [], centerlineSource: null, lowest: null })).toEqual(["no shapes", "centerline: none", "confidence: none"]);
+  });
+});
+
+describe("courseHref", () => {
+  it("builds the drill-down url", () => {
+    expect(courseHref("run-1", "abc")).toBe("/local/pipeline/course/abc?run=run-1");
+  });
+  it("encodes a run id with a slash", () => {
+    expect(courseHref("premium/run", "abc")).toBe("/local/pipeline/course/abc?run=premium%2Frun");
+  });
+  it("adds the hole when given", () => {
+    expect(courseHref("premium/run", "abc", 7)).toBe("/local/pipeline/course/abc?run=premium%2Frun&hole=7");
+  });
+  it("encodes the key", () => {
+    expect(courseHref("r", "a b")).toBe("/local/pipeline/course/a%20b?run=r");
+  });
+});
+
+describe("timingFacts", () => {
+  it("orders known steps first, then the rest alphabetically, and strips _s", () => {
+    expect(timingFacts({ zeta_s: 2, conf_s: 0.25, infer_s: 0.7, fetch_s: 1.7, alpha_s: 3 })).toBe(
+      "fetch 1.7s · infer 0.7s · conf 0.3s · alpha 3.0s · zeta 2.0s",
+    );
+  });
+  it("is empty without timings", () => {
+    expect(timingFacts({})).toBe("");
+  });
+  it("keeps a key without the suffix", () => {
+    expect(timingFacts({ model: 1 })).toBe("model 1.0s");
+  });
+});
+
+describe("groupQcFindings", () => {
+  const f = (tier: string, code: string): QcFindingRow => ({ tier, code, hole: null, evidence: null });
+  it("groups by tier in the given order", () => {
+    const g = groupQcFindings([f("FAIL", "a"), f("FAIL", "b"), f("MAJOR", "c"), f("MINOR", "d")]);
+    expect(g.map((x) => x.tier)).toEqual(["FAIL", "MAJOR", "MINOR"]);
+    expect(g[0].items.map((i) => i.code)).toEqual(["a", "b"]);
+  });
+  it("starts a new group when a tier comes back later", () => {
+    expect(groupQcFindings([f("A", "1"), f("B", "2"), f("A", "3")]).map((x) => x.tier)).toEqual(["A", "B", "A"]);
+  });
+  it("returns nothing for no findings", () => {
+    expect(groupQcFindings([])).toEqual([]);
+  });
+});
+
+describe("coursePollMs", () => {
+  it("polls fast only for a current course of a live run", () => {
+    expect(coursePollMs({ run: { live: true }, lane: "current" })).toBe(2000);
+    expect(coursePollMs({ run: { live: true }, lane: "completed" })).toBe(10000);
+    expect(coursePollMs({ run: { live: false }, lane: "current" })).toBe(10000);
+    expect(coursePollMs(null)).toBe(10000);
   });
 });

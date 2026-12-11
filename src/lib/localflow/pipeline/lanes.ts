@@ -51,11 +51,16 @@ function currentCard(m: Marker, input: BoardInput): CurrentCard {
   };
 }
 
-function fromThisStart(row: LedgerRow, run: RunFile | null): boolean {
-  if (run === null) return false;
-  const start = ms(run.startedAt);
-  const t = ms(row.started);
+/** True when a row's start time is at or after the run's latest start (false when either is unknown). */
+export function startedAtOrAfter(rowStarted: string | null, runStartedAt: string | null): boolean {
+  if (runStartedAt === null) return false;
+  const start = ms(runStartedAt);
+  const t = ms(rowStarted);
   return Number.isFinite(start) && Number.isFinite(t) && t >= start;
+}
+
+function fromThisStart(row: LedgerRow, run: RunFile | null): boolean {
+  return startedAtOrAfter(row.started, run?.startedAt ?? null);
 }
 
 function pendingItem(key: string, position: number, prior: LedgerRow[], input: BoardInput): PendingItem {

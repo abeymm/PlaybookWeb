@@ -182,6 +182,63 @@ export interface HoleResponse {
   timings: Record<string, number>;
 }
 
+/** One ledger row of this course, newest first. A skip row has attempt 0 and status "skipped". */
+export interface AttemptRow {
+  attempt: number;
+  startedAt: string | null;
+  endedAt: string | null;
+  seconds: number | null;
+  /** As the driver wrote it ("ok", "failed", "skipped", ...); unknown values pass through. */
+  status: string;
+  failureClass: string | null;
+  /** True when the row was written by the run's latest start. */
+  thisStart: boolean;
+}
+
+export interface QcFindingRow {
+  /** "FAIL" | "MAJOR" | "MINOR" | "INFO"; unknown values pass through. */
+  tier: string;
+  code: string;
+  hole: number | null;
+  /** The finding's evidence text with vendor ids hidden; null when withheld (this course's id is unknown) or absent. */
+  evidence: string | null;
+}
+
+/** Picked from `runs/<key>/qc.json`; null on the response when the file is missing or unreadable. */
+export interface CourseQc {
+  verdict: string | null;
+  /** Finding count per tier, as written. */
+  perTier: Record<string, number>;
+  /** Worst tier first, then hole number; at most 200 rows. */
+  findings: QcFindingRow[];
+  findingsTotal: number;
+}
+
+/** Everything the course drill-down page shows, for a course in any state. Picked fields only; no vendor id. */
+export interface CourseDetailResponse {
+  run: { id: RunId; live: boolean; hasRunFile: boolean };
+  key: string;
+  name: string | null;
+  state: string | null;
+  /** Where the board shows this course now; "unknown" when the run has no record of it but files exist. */
+  lane: "current" | "pending" | "completed" | "unknown";
+  /** Running marker present but the driver is not alive. */
+  stalled: boolean;
+  /** The running attempt, else the newest ledger attempt, else null. */
+  attempt: number | null;
+  /** Start of the running attempt; null when not running. */
+  runningSince: string | null;
+  attempts: AttemptRow[];
+  /** Stage strip. For a course that is not running no stage is "running". Empty when there is no timing file. */
+  stages: StageCell[];
+  /** Hole files: `done` = written during the newest attempt (running or not), `kept` = older. */
+  holes: HoleProgress;
+  qc: CourseQc | null;
+  /** True when an attempt log exists (the log route serves its tail). */
+  hasLog: boolean;
+  generatedAt: string;
+}
+
 export interface ApiError {
   error: string;
 }
