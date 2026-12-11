@@ -142,8 +142,11 @@ export interface BoardRun {
  *  running: the driver is alive. stopping: alive and a stop request file is waiting (it ends within about 40 s).
  *  paused: not alive, courses are left, and the console can start it again. stopped: not alive, courses are left,
  *  and the console cannot start it again (`resumeBlocked` says why). finished: not alive and either the driver
- *  recorded a normal end or nothing is left. unknown: no run file. */
-export type RunPhase = "running" | "stopping" | "paused" | "stopped" | "finished" | "unknown";
+ *  recorded a normal end or nothing is left. unknown: no run file.
+ *  pausing: alive, a pause request is waiting and no stop request is: the driver starts no new course, kills
+ *  nothing, and exits when the running courses end (this can take many minutes). A stop request wins over a
+ *  pause request ("stopping"). After a pause the run reads "paused" or "stopped" by the same rule as after a stop. */
+export type RunPhase = "running" | "pausing" | "stopping" | "paused" | "stopped" | "finished" | "unknown";
 
 export interface RunControl {
   phase: RunPhase;
@@ -151,6 +154,12 @@ export interface RunControl {
   canStop: boolean;
   /** Why Stop is not offered for a live run (older driver code), in words for the screen; else null. */
   stopBlocked: string | null;
+  /** Alive, started by driver code that reads pause requests (`control.version` >= 2), and neither a pause nor a
+   *  stop request is waiting: the Pause button is offered. Stop stays offered while pausing. */
+  canPause: boolean;
+  /** Why Pause is not offered for a live run that could otherwise take one (driver code with stop but no pause),
+   *  in words for the screen; null otherwise (also null while a pause or stop request is waiting). */
+  pauseBlocked: string | null;
   /** The recorded start command passes every check, whether or not the run is alive now. Course labels use this:
    *  a cut-off course reads "Paused" when true and "Stopped" when false. */
   resumable: boolean;
@@ -169,7 +178,9 @@ export interface RunControl {
   endedAt: string | null;
 }
 
-export type ControlAction = "stop" | "resume";
+/** pause: finish the running courses, start no new one, then exit. stop: start no new one, cut the running
+ *  courses off after the grace time. resume: start the run again from its recorded start. */
+export type ControlAction = "stop" | "pause" | "resume";
 
 /** Body of POST /local/api/pipeline/control. */
 export interface ControlRequest {

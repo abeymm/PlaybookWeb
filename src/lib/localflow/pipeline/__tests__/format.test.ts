@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BoardResponse, CompletedItem, QcFindingRow, RunListItem } from "../types";
 import {
+  controlButtons,
+  pausingText,
   resumeOffer,
   attemptStatusView,
   effectiveFilter,
@@ -288,6 +290,7 @@ describe("run phase helpers", () => {
   it("phaseLabel", () => {
     expect(phaseLabel("running")).toBe("Running");
     expect(phaseLabel("stopping")).toBe("Stopping");
+    expect(phaseLabel("pausing")).toBe("Pausing");
     expect(phaseLabel("paused")).toBe("Paused");
     expect(phaseLabel("stopped")).toBe("Stopped");
     expect(phaseLabel("finished")).toBe("Finished");
@@ -373,5 +376,24 @@ describe("resumeOffer", () => {
   it("wait null: the button follows canResume", () => {
     expect(resumeOffer({ canResume: true, resumeWait: null })).toEqual({ show: true, wait: null });
     expect(resumeOffer({ canResume: false, resumeWait: null })).toEqual({ show: false, wait: null });
+  });
+});
+
+describe("pause helpers", () => {
+  it("pausingText counts running courses", () => {
+    expect(pausingText(0)).toBe("Finishing up.");
+    expect(pausingText(1)).toBe("1 course still running. No new course starts.");
+    expect(pausingText(3)).toBe("3 courses still running. No new course starts.");
+  });
+  const ctl = (o: object) => ({ phase: "running", canPause: false, canStop: false, resumable: true, ...o }) as never;
+  it("controlButtons: pause before stop, no pause while pausing", () => {
+    expect(controlButtons(ctl({ canPause: true, canStop: true }))).toEqual({ pause: true, stop: true, pauseAsksFirst: false });
+    expect(controlButtons(ctl({ canPause: true, canStop: true, resumable: false }))).toEqual({ pause: true, stop: true, pauseAsksFirst: true });
+    expect(controlButtons(ctl({ phase: "pausing", canPause: true, canStop: true }))).toEqual({ pause: false, stop: true, pauseAsksFirst: false });
+    expect(controlButtons(ctl({ canStop: true }))).toEqual({ pause: false, stop: true, pauseAsksFirst: false });
+    expect(controlButtons(ctl({ phase: "paused" }))).toEqual({ pause: false, stop: false, pauseAsksFirst: false });
+  });
+  it("pollMs is fast while pausing", () => {
+    expect(pollMs({ run: { live: false }, current: [], control: { phase: "pausing" } } as never)).toBe(2000);
   });
 });

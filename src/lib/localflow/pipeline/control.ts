@@ -284,6 +284,7 @@ export interface ControlStateInput {
   alive: boolean;
   controlVersion: number;
   stopRequested: boolean;
+  pauseRequested: boolean;
   endedReason: string | null;
   endedAt: string | null;
   blocker: string | null;
@@ -295,25 +296,29 @@ export interface ControlStateInput {
 export const RESUME_WAIT = "A course process from the earlier start still seems to be running (checked by process id). Resume becomes available when it ends.";
 
 const OLD_DRIVER_STOP = "This run was started by older driver code. Stop it in its terminal with Ctrl-C.";
+const NO_PAUSE = "This run was started by driver code that has no pause. Stop is available.";
 const NO_RUN_FILE = "This run has no record of its start, so the console cannot start it again.";
 
 /** Work out the RunControl of a run from facts only. */
 export function controlState(i: ControlStateInput): RunControl {
   if (!i.hasRunFile) {
-    return { phase: "unknown", canStop: false, stopBlocked: null, resumable: false, canResume: false, resumeBlocked: NO_RUN_FILE, resumeWait: null, unfinished: i.unfinished, endedAt: null };
+    return { phase: "unknown", canStop: false, stopBlocked: null, canPause: false, pauseBlocked: null, resumable: false, canResume: false, resumeBlocked: NO_RUN_FILE, resumeWait: null, unfinished: i.unfinished, endedAt: null };
   }
   const resumable = i.blocker === null;
   const base = { resumable, resumeBlocked: i.blocker, unfinished: i.unfinished };
   if (i.alive) {
+    const pause = i.pauseRequested && i.controlVersion >= 2; // an older driver never reads pause.json
+    const waiting = i.stopRequested || pause;
     return {
-      ...base, phase: i.stopRequested ? "stopping" : "running", canStop: i.controlVersion >= 1 && !i.stopRequested,
-      stopBlocked: i.controlVersion < 1 ? OLD_DRIVER_STOP : null, canResume: false, resumeWait: null, endedAt: null,
+      ...base, phase: i.stopRequested ? "stopping" : pause ? "pausing" : "running", canStop: i.controlVersion >= 1 && !i.stopRequested,
+      stopBlocked: i.controlVersion < 1 ? OLD_DRIVER_STOP : null, canPause: i.controlVersion >= 2 && !waiting,
+      pauseBlocked: i.controlVersion === 1 && !waiting ? NO_PAUSE : null, canResume: false, resumeWait: null, endedAt: null,
     };
   }
   const wait = i.earlierAlive ? RESUME_WAIT : null;
   const finished = i.endedReason === "finished" || i.unfinished === 0;
   return {
-    ...base, phase: finished ? "finished" : resumable ? "paused" : "stopped", canStop: false, stopBlocked: null,
+    ...base, phase: finished ? "finished" : resumable ? "paused" : "stopped", canStop: false, stopBlocked: null, canPause: false, pauseBlocked: null,
     canResume: resumable && i.unfinished > 0 && wait === null, resumeWait: wait, endedAt: i.endedAt,
   };
 }

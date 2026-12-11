@@ -268,20 +268,49 @@ describe("childEnv", () => {
 
 describe("controlState", () => {
   const inp = (o: Partial<ControlStateInput>): ControlStateInput => ({
-    hasRunFile: true, alive: false, controlVersion: 1, stopRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished: 3, earlierAlive: false, ...o,
+    hasRunFile: true, alive: false, controlVersion: 1, stopRequested: false, pauseRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished: 3, earlierAlive: false, ...o,
   });
   const OLD = "This run was started by older driver code. Stop it in its terminal with Ctrl-C.";
+  const NO_PAUSE = "This run was started by driver code that has no pause. Stop is available.";
   it("no run file: unknown, nothing offered", () => {
-    expect(controlState(inp({ hasRunFile: false }))).toMatchObject({ phase: "unknown", canStop: false, canResume: false, resumable: false, stopBlocked: null, endedAt: null });
+    expect(controlState(inp({ hasRunFile: false }))).toMatchObject({ phase: "unknown", canPause: false, pauseBlocked: null, canStop: false, canResume: false, resumable: false, stopBlocked: null, endedAt: null });
   });
   it("alive: running, can stop", () => {
-    expect(controlState(inp({ alive: true, endedAt: "x" }))).toEqual({ phase: "running", canStop: true, stopBlocked: null, resumable: true, canResume: false, resumeWait: null, resumeBlocked: null, unfinished: 3, endedAt: null });
+    expect(controlState(inp({ alive: true, endedAt: "x" }))).toEqual({ phase: "running", canStop: true, stopBlocked: null, canPause: false, pauseBlocked: NO_PAUSE, resumable: true, canResume: false, resumeWait: null, resumeBlocked: null, unfinished: 3, endedAt: null });
   });
   it("alive with an older driver: cannot stop, says why", () => {
     expect(controlState(inp({ alive: true, controlVersion: 0 }))).toMatchObject({ phase: "running", canStop: false, stopBlocked: OLD });
   });
   it("alive with a waiting stop: stopping", () => {
     expect(controlState(inp({ alive: true, stopRequested: true }))).toMatchObject({ phase: "stopping", canStop: false, canResume: false });
+  });
+  it("alive with version 2: can pause, no pause sentence", () => {
+    expect(controlState(inp({ alive: true, controlVersion: 2 }))).toMatchObject({ phase: "running", canPause: true, pauseBlocked: null, canStop: true });
+  });
+  it("alive with version 1: cannot pause and says why, only while no request waits", () => {
+    expect(controlState(inp({ alive: true, controlVersion: 1 }))).toMatchObject({ canPause: false, pauseBlocked: NO_PAUSE, canStop: true });
+    expect(controlState(inp({ alive: true, controlVersion: 1, stopRequested: true })).pauseBlocked).toBeNull();
+    expect(controlState(inp({ alive: true, controlVersion: 0 })).canPause).toBe(false);
+  });
+  it("alive with a waiting pause: pausing, Stop still offered, Pause not", () => {
+    expect(controlState(inp({ alive: true, controlVersion: 2, pauseRequested: true }))).toMatchObject({ phase: "pausing", canStop: true, canPause: false, pauseBlocked: null, canResume: false });
+  });
+  it("a leftover pause file next to a live driver without pause support is ignored", () => {
+    for (const v of [0, 1]) expect(controlState(inp({ alive: true, controlVersion: v, pauseRequested: true })).phase).toBe("running");
+    expect(controlState(inp({ alive: true, controlVersion: 1, pauseRequested: true }))).toMatchObject({ phase: "running", canPause: false, pauseBlocked: NO_PAUSE });
+  });
+  it("stop wins over pause", () => {
+    expect(controlState(inp({ alive: true, controlVersion: 2, pauseRequested: true, stopRequested: true }))).toMatchObject({ phase: "stopping", canStop: false, canPause: false });
+  });
+  it("a leftover pause or stop request with a dead driver changes nothing", () => {
+    const plain = controlState(inp({}));
+    expect(controlState(inp({ pauseRequested: true, stopRequested: true }))).toEqual(plain);
+    expect(plain).toMatchObject({ phase: "paused", canResume: true, canPause: false, pauseBlocked: null });
+  });
+  it("ended reason paused follows the ordinary rules", () => {
+    expect(controlState(inp({ endedReason: "paused" }))).toMatchObject({ phase: "paused", canResume: true });
+    expect(controlState(inp({ endedReason: "paused", blocker: "b" }))).toMatchObject({ phase: "stopped" });
+    expect(controlState(inp({ endedReason: "paused", unfinished: 0 }))).toMatchObject({ phase: "finished" });
   });
   it("not alive, finished by record or by nothing left", () => {
     expect(controlState(inp({ endedReason: "finished", endedAt: "t" }))).toMatchObject({ phase: "finished", endedAt: "t", canResume: true });
@@ -296,7 +325,7 @@ describe("controlState", () => {
 
 describe("controlState resumeWait", () => {
   const WAIT = "A course process from the earlier start still seems to be running (checked by process id). Resume becomes available when it ends.";
-  const base = { hasRunFile: true, alive: false, controlVersion: 1, stopRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished: 3 };
+  const base = { hasRunFile: true, alive: false, controlVersion: 1, stopRequested: false, pauseRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished: 3 };
   it("a dead driver with a live earlier process waits: phase and resumable stay, canResume is false", () => {
     expect(controlState({ ...base, earlierAlive: true })).toMatchObject({ phase: "paused", resumable: true, canResume: false, resumeWait: WAIT });
     expect(controlState({ ...base, earlierAlive: true, blocker: "No." })).toMatchObject({ phase: "stopped", resumable: false, resumeWait: WAIT });

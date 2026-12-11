@@ -53,16 +53,21 @@ export const forgetBlocker = (root: string, id: string): void => void blockerCac
 
 export const controlDirOf = (root: string, id: string): string => path.join(stateDir(root, id), "control");
 export const stopFileOf = (root: string, id: string): string => path.join(controlDirOf(root, id), "stop.json");
+export const pauseFileOf = (root: string, id: string): string => path.join(controlDirOf(root, id), "pause.json");
 
-/** True when a stop request file waits in state/control (any kind of entry counts as a request). */
-export function stopWaiting(root: string, id: string): boolean {
+function exists(file: string): boolean {
   try {
-    fs.lstatSync(stopFileOf(root, id));
+    fs.lstatSync(file);
     return true;
   } catch {
     return false;
   }
 }
+
+/** True when a stop request file waits in state/control (any kind of entry counts as a request). */
+export const stopWaiting = (root: string, id: string): boolean => exists(stopFileOf(root, id));
+/** True when a pause request file waits in state/control. */
+export const pauseWaiting = (root: string, id: string): boolean => exists(pauseFileOf(root, id));
 
 function realOrNull(p: string): string | null {
   try {
@@ -170,10 +175,10 @@ export function controlFor(
 ): RunControl {
   const unfinished = unfinishedCount(parts);
   if (run === null) {
-    return controlState({ hasRunFile: false, alive: false, controlVersion: 0, stopRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished, earlierAlive: false });
+    return controlState({ hasRunFile: false, alive: false, controlVersion: 0, stopRequested: false, pauseRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished, earlierAlive: false });
   }
   return controlState({
-    hasRunFile: true, alive, controlVersion: run.controlVersion, stopRequested: stopWaiting(root, id),
+    hasRunFile: true, alive, controlVersion: run.controlVersion, stopRequested: stopWaiting(root, id), pauseRequested: pauseWaiting(root, id),
     endedReason: run.ended?.reason ?? null, endedAt: run.ended?.at ?? null, blocker: blockerFor(root, id, run, deps, env, now), unfinished, earlierAlive: !alive && earlierAlive,
   });
 }

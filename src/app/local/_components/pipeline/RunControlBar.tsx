@@ -1,11 +1,11 @@
 "use client";
 
-// RunControlBar — phase chip, Stop and Resume buttons and the error of the last action. Stop asks first
+// RunControlBar — phase chip, Pause, Stop and Resume buttons and the error of the last action. Stop asks first
 // (StopDialog); Resume does not. A successful action refetches the board at once.
 
 import { useEffect, useRef, useState } from "react";
 import { Chip } from "@/app/admin/_components/ui";
-import { controlFailure, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeLocked, resumeOffer } from "@/lib/localflow/pipeline/format";
+import { controlButtons, controlFailure, pausingText, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeLocked, resumeOffer } from "@/lib/localflow/pipeline/format";
 import type { ControlAction, ControlRequest, ControlResponse, CurrentCard, RunControl } from "@/lib/localflow/pipeline/types";
 import { STATUS_CLASS } from "./CompletedLane";
 import StopDialog from "./StopDialog";
@@ -17,6 +17,7 @@ export interface ControlFailure {
 
 const PHASE_CLASS: Record<string, string> = {
   running: "border-sky-500 bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
+  pausing: STATUS_CLASS.paused,
   stopping: STATUS_CLASS.paused,
   paused: STATUS_CLASS.paused,
   stopped: STATUS_CLASS.stopped,
@@ -50,8 +51,8 @@ export default function RunControlBar({
 }) {
   const [busy, setBusy] = useState<ControlAction | null>(null);
   const [failure, setFailure] = useState<ControlFailure | null>(null);
-  const [asking, setAsking] = useState(false);
-  const [lock, setLock] = useState<{ note: string | null; phase: RunControl["phase"] } | null>(null);
+  const [asking, setAsking] = useState<"stop" | "pause" | null>(null);
+  const [lock, setLock] = useState<{ action: ControlAction; note: string | null; phase: RunControl["phase"] } | null>(null);
   const inFlight = useRef(false);
 
   useEffect(() => {
@@ -69,14 +70,18 @@ export default function RunControlBar({
     inFlight.current = false;
     setBusy(null);
     if (!result.ok) return setFailure(result.failure);
-    setAsking(false);
-    setLock({ note: result.body.note ?? null, phase: control.phase });
+    setAsking(null);
+    setLock({ action, note: result.body.note ?? null, phase: control.phase });
     onDone(action, runId);
   };
 
-  const locked = resumeLocked(lock !== null && lock.phase === control.phase, control.phase);
+  const sameLock = lock !== null && lock.phase === control.phase;
+  const locked = resumeLocked(sameLock && lock.action === "resume", control.phase);
+  const pauseLocked = sameLock && lock.action === "pause";
+  const buttons = controlButtons(control);
   const shownNote = lock && lock.phase === control.phase ? lock.note : null;
   const offer = resumeOffer(control);
+  const pauseNote = control.pauseBlocked;
   const label = phaseLabel(control.phase);
   const note = control.phase === "stopped" ? control.resumeBlocked : control.phase === "running" ? control.stopBlocked : null;
   return (
@@ -84,8 +89,14 @@ export default function RunControlBar({
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {label && <Chip className={PHASE_CLASS[control.phase]}>{label}</Chip>}
         {control.phase === "stopping" && <span className="text-xs text-muted-foreground">ends within about 40 seconds</span>}
-        {control.canStop && (
-          <button type="button" disabled={busy !== null} onClick={() => { setFailure(null); setAsking(true); }} className={`${BUTTON} border-red-400 text-red-700 dark:text-red-300`}>Stop</button>
+        {control.phase === "pausing" && <span className="min-w-0 break-words text-xs text-muted-foreground">{pausingText(current.length)}</span>}
+        {buttons.pause && (
+          <button type="button" disabled={busy !== null || pauseLocked} onClick={() => { setFailure(null); if (buttons.pauseAsksFirst) setAsking("pause"); else void send("pause"); }} className={BUTTON}>
+            {busy === "pause" || pauseLocked ? "Pausing…" : "Pause"}
+          </button>
+        )}
+        {buttons.stop && (
+          <button type="button" disabled={busy !== null} onClick={() => { setFailure(null); setAsking("stop"); }} className={`${BUTTON} border-red-400 text-red-700 dark:text-red-300`}>Stop</button>
         )}
         {offer.show && (
           <button type="button" disabled={busy !== null || locked} onClick={() => void send("resume")} className={BUTTON}>
@@ -94,9 +105,10 @@ export default function RunControlBar({
         )}
       </div>
       {note && <p className="max-w-full break-words text-xs text-muted-foreground">{note}</p>}
+      {pauseNote && <p className="min-w-0 max-w-full break-words text-xs text-muted-foreground">{pauseNote}</p>}
       {offer.wait && <p className="min-w-0 max-w-full break-words text-xs text-amber-700 dark:text-amber-300">{offer.wait}</p>}
       {shownNote && <p className="max-w-full break-words text-xs text-muted-foreground">{shownNote}</p>}
-      {failure && !asking && (
+      {failure && asking === null && (
         <div role="alert" className="min-w-0 max-w-full break-words rounded border border-red-400 bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">
           <div className="flex items-start gap-2">
             <span className="min-w-0 flex-1">{failure.error}</span>
@@ -105,8 +117,8 @@ export default function RunControlBar({
           {failure.detail && <pre className="mt-1 max-w-full whitespace-pre-wrap break-words text-[11px]">{failure.detail}</pre>}
         </div>
       )}
-      {asking && (
-        <StopDialog control={control} current={current} busy={busy === "stop"} failure={failure} onStop={() => void send("stop")} onClose={() => { setAsking(false); setFailure(null); }} />
+      {asking !== null && (
+        <StopDialog mode={asking} control={control} current={current} busy={busy === asking} failure={failure} onStop={() => void send(asking)} onClose={() => { setAsking(null); setFailure(null); }} />
       )}
     </div>
   );

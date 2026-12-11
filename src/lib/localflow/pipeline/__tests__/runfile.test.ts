@@ -71,6 +71,9 @@ describe("parseRunFile control, launch and ended blocks", () => {
     for (const l of bad) expect(parseRunFile({ ...base, launch: l })?.launch).toBeNull();
     expect(parseRunFile({ ...base, launch: "x" })?.launch).toBeNull();
   });
+  it("ended accepts the reason paused", () => {
+    expect(parseRunFile({ ...base, ended: { at: "t", reason: "paused" } })?.ended).toEqual({ at: "t", reason: "paused" });
+  });
   it("ended needs at and reason strings", () => {
     for (const e of [{ at: "t" }, { reason: "finished" }, { at: 1, reason: "x" }, "x", null]) expect(parseRunFile({ ...base, ended: e })?.ended).toBeNull();
   });

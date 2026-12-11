@@ -3,10 +3,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { loadBoard, loadCourseDetail, resetPipelineCaches, type ServerOpts } from "../server";
-import { requestStop, resumeRun, type SpawnRequest } from "../controlServer";
+import { requestPause, requestStop, resumeRun, type SpawnRequest } from "../controlServer";
 import { buildResumeSpec } from "../control";
 import { parseRunFile } from "../runfile";
-import { K1, K2, T0, T1, makeRun, tempRoot, runFileJson, ledgerRow, marker } from "./helpers";
+import { K1, K2, K3, T0, T1, makeRun, tempRoot, runFileJson, ledgerRow, marker } from "./helpers";
 
 const NOW = Date.parse("2026-12-10T23:30:00+00:00");
 const SECRET = "SEKRET-VALUE-123456";
@@ -510,5 +510,105 @@ describe("resume waits for an earlier course process", () => {
     behaviour = "exit";
     const r = await resumeRun(root, ID, opts());
     expect((r as { detail: string }).detail).toContain("batch refused to start: another batch is running (pid 12)");
+  });
+});
+
+describe("requestPause", () => {
+  const pauseFile = (): string => path.join(root, ID, "state", "control", "pause.json");
+  const NO_PAUSE = "This run was started by driver code that has no pause. Stop is available.";
+  beforeEach(() => setup({ control: { version: 2 } }));
+
+  it("writes pause.json atomically and answers pausing with the fixed note", () => {
+    alive.add(4242);
+    expect(requestPause(root, ID, opts())).toEqual({ ok: true, phase: "pausing", note: "Pause requested. Running courses finish first; this can take several minutes." });
+    expect(JSON.parse(fs.readFileSync(pauseFile(), "utf8"))).toEqual({ requestedAt: new Date(NOW).toISOString(), by: "console" });
+    expect(fs.readdirSync(path.dirname(pauseFile()))).toEqual(["pause.json"]);
+  });
+  it("refuses when not alive", () => {
+    expect(requestPause(root, ID, opts())).toMatchObject({ ok: false, status: 409 });
+    expect(fs.existsSync(pauseFile())).toBe(false);
+  });
+  it("refuses a version 1 driver with the no-pause sentence", () => {
+    setup({ control: { version: 1 } });
+    alive.add(4242);
+    expect(requestPause(root, ID, opts())).toMatchObject({ ok: false, status: 409, error: NO_PAUSE });
+  });
+  it("refuses a second pause and leaves the file alone", () => {
+    alive.add(4242);
+    requestPause(root, ID, opts());
+    const before = fs.readFileSync(pauseFile(), "utf8");
+    clock += 5000;
+    expect(requestPause(root, ID, opts())).toMatchObject({ ok: false, status: 409, error: "A pause request is already waiting." });
+    expect(fs.readFileSync(pauseFile(), "utf8")).toBe(before);
+  });
+  it("refuses while a stop request waits", () => {
+    alive.add(4242);
+    requestStop(root, ID, opts());
+    expect(requestPause(root, ID, opts())).toMatchObject({ ok: false, status: 409, error: "A stop request is already waiting. Pause is not needed." });
+    expect(fs.existsSync(pauseFile())).toBe(false);
+  });
+  it("refuses when state/control is a link, and 404 for an unlisted run", () => {
+    alive.add(4242);
+    const elsewhere = path.join(base, "elsewhere");
+    fs.mkdirSync(elsewhere);
+    fs.symlinkSync(elsewhere, path.join(root, ID, "state", "control"));
+    expect(requestPause(root, ID, opts())).toMatchObject({ ok: false, status: 409 });
+    expect(fs.readdirSync(elsewhere)).toEqual([]);
+    expect(requestPause(root, "nope", opts())).toMatchObject({ ok: false, status: 404 });
+  });
+  it("uses wx and a random temp name, like stop", () => {
+    alive.add(4242);
+    const spy = vi.spyOn(fs, "writeFileSync");
+    requestPause(root, ID, opts());
+    const call = spy.mock.calls.find((c) => String(c[0]).includes("pause.json.tmp-"));
+    expect(call?.[2]).toMatchObject({ flag: "wx" });
+    expect(String(call?.[0])).toMatch(/pause\.json\.tmp-[0-9a-f]{16}$/);
+  });
+  it("the board says pausing with Stop offered; a stop after a pause is accepted and then stopping wins", () => {
+    alive.add(4242);
+    requestPause(root, ID, opts());
+    const b = loadBoard(root, ID, opts());
+    expect(b.ok && b.board.control).toMatchObject({ phase: "pausing", canStop: true, canPause: false, pauseBlocked: null });
+    expect(requestStop(root, ID, opts())).toMatchObject({ ok: true, phase: "stopping" });
+    const b2 = loadBoard(root, ID, opts());
+    expect(b2.ok && b2.board.control).toMatchObject({ phase: "stopping", canStop: false, canPause: false });
+  });
+  it("a live version 2 run offers Pause; a live version 1 run says why not", () => {
+    alive.add(4242);
+    const b = loadBoard(root, ID, opts());
+    expect(b.ok && b.board.control).toMatchObject({ phase: "running", canPause: true, pauseBlocked: null });
+    setup({ control: { version: 1 } });
+    alive.add(4242);
+    const o = loadBoard(root, ID, opts());
+    expect(o.ok && o.board.control).toMatchObject({ canPause: false, pauseBlocked: NO_PAUSE });
+  });
+  it("a leftover pause file with a dead driver: paused, not pausing, and Resume starts", async () => {
+    fs.mkdirSync(path.dirname(pauseFile()), { recursive: true });
+    fs.writeFileSync(pauseFile(), "{}");
+    const b = loadBoard(root, ID, opts());
+    expect(b.ok && b.board.control).toMatchObject({ phase: "paused", canResume: true, canPause: false });
+    expect(await resumeRun(root, ID, opts())).toMatchObject({ ok: true });
+  });
+  it("ended reason paused: paused, or finished when nothing is left", () => {
+    setup({ control: { version: 2 }, ended: { at: T1, reason: "paused" } });
+    const b = loadBoard(root, ID, opts());
+    expect(b.ok && b.board.control).toMatchObject({ phase: "paused", endedAt: T1, canResume: true });
+    setup({ control: { version: 2 }, ended: { at: T1, reason: "paused" }, toRun: [K1] }, {});
+    makeRun(root, ID, { ledger: [ledgerRow(K1, { started: T1, ended: T1, status: "ok" })] });
+    const f = loadBoard(root, ID, opts());
+    expect(f.ok && f.board.control).toMatchObject({ phase: "finished", unfinished: 0 });
+  });
+  it("unfinished counts a course failed in this start, one failed in an earlier start, and one never started, but not an ok one", () => {
+    const K4 = "44444444-4444-4444-8444-444444444444";
+    const K5 = "55555555-5555-4555-8555-555555555555";
+    setup({ control: { version: 2 }, ended: { at: T1, reason: "paused" }, toRun: [K1, K2, K3, K4, K5] });
+    makeRun(root, ID, { ledger: [
+      ledgerRow(K1, { started: T1, ended: T1, status: "failed", failureClass: "timeout" }),
+      ledgerRow(K2, { started: T0, ended: T0, status: "failed", failureClass: "timeout" }),
+      ledgerRow(K4, { started: T1, ended: T1, status: "ok" }),
+      ledgerRow(K5, { started: T1, ended: T1, status: "failed", failureClass: "interrupted" }),
+    ] });
+    const b = loadBoard(root, ID, opts());
+    expect(b.ok && b.board.control.unfinished).toBe(4);
   });
 });

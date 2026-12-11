@@ -68,7 +68,7 @@ type PollBoard = Pick<BoardResponse, "run" | "current"> & { control?: Pick<RunCo
  *  (the window after an accepted resume); else 10000 ms. */
 export function pollMs(board: PollBoard | null, fastUntilMs: number = 0, nowMs: number = 0): number {
   if (nowMs < fastUntilMs) return LIVE_POLL_MS;
-  if (board && (board.run.live || board.current.length > 0 || board.control?.phase === "stopping")) return LIVE_POLL_MS;
+  if (board && (board.run.live || board.current.length > 0 || board.control?.phase === "stopping" || board.control?.phase === "pausing")) return LIVE_POLL_MS;
   return SLOW_POLL_MS;
 }
 
@@ -107,6 +107,7 @@ export function attemptLabel(row: Pick<AttemptRow, "status" | "interrupted">, re
 
 const PHASE_LABEL: Record<RunPhase, string> = {
   running: "Running",
+  pausing: "Pausing",
   stopping: "Stopping",
   paused: "Paused",
   stopped: "Stopped",
@@ -134,6 +135,21 @@ export function pendingPriorNote(item: Pick<PendingItem, "lastPriorInterrupted" 
 export function resumeOffer(control: Pick<RunControl, "canResume" | "resumeWait">): { show: boolean; wait: string | null } {
   const wait = control.resumeWait ?? null;
   return { show: control.canResume && wait === null, wait };
+}
+
+/** Next to the "Pausing" chip: how many courses still run. No time promise. */
+export function pausingText(running: number): string {
+  if (running <= 0) return "Finishing up.";
+  return `${running} ${running === 1 ? "course" : "courses"} still running. No new course starts.`;
+}
+
+/** Which of Pause and Stop show, and whether Pause asks first (a run that the console cannot resume). */
+export function controlButtons(control: Pick<RunControl, "phase" | "canPause" | "canStop" | "resumable">): {
+  pause: boolean;
+  stop: boolean;
+  pauseAsksFirst: boolean;
+} {
+  return { pause: control.canPause && control.phase !== "pausing", stop: control.canStop, pauseAsksFirst: !control.resumable };
 }
 
 /** The Pending lane chip: amber "continues" for a course cut off by a stop, red "failed before" otherwise; null with no prior attempt. */

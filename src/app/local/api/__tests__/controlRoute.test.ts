@@ -24,6 +24,7 @@ describe("the control route", () => {
     root = tempRoot();
     vi.stubEnv("LOCAL_PIPELINE_RUNS_ROOT", root);
     makeRun(root, "grp/live", { run: runFileJson({ host: os.hostname(), pid: process.pid, control: { version: 1 }, toRun: [K1] }) });
+    makeRun(root, "grp/live2", { run: runFileJson({ host: os.hostname(), pid: process.pid, control: { version: 2 }, toRun: [K1] }) });
     makeRun(root, "grp/old", { run: runFileJson({ host: "no-such-host", toRun: [K1] }) });
   });
 
@@ -63,6 +64,22 @@ describe("the control route", () => {
     expect(await res.json()).toMatchObject({ ok: true, action: "stop", phase: "stopping" });
     const file = path.join(root, "grp/live/state/control/stop.json");
     expect(JSON.parse(fs.readFileSync(file, "utf8")).by).toBe("console");
+  });
+  it("pause on a live version 2 run writes pause.json and answers pausing", async () => {
+    const res = await POST(post({ run: "grp/live2", action: "pause" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, action: "pause", phase: "pausing", note: expect.stringContaining("Pause requested") });
+    expect(JSON.parse(fs.readFileSync(path.join(root, "grp/live2/state/control/pause.json"), "utf8")).by).toBe("console");
+  });
+  it("pause is refused with 409 for a version 1 run, a stopped run and a second request", async () => {
+    expect((await POST(post({ run: "grp/live", action: "pause" }))).status).toBe(409);
+    expect((await POST(post({ run: "grp/old", action: "pause" }))).status).toBe(409);
+    expect((await POST(post({ run: "grp/live2", action: "pause" }))).status).toBe(200);
+    expect((await POST(post({ run: "grp/live2", action: "pause" }))).status).toBe(409);
+  });
+  it("400 for an unknown action such as Pause in capitals", async () => {
+    expect((await POST(post({ run: "grp/live2", action: "PAUSE" }))).status).toBe(400);
+    expect((await POST(post({ run: "grp/live2", action: "pausing" }))).status).toBe(400);
   });
   it("409 ControlError when stop is refused", async () => {
     const res = await POST(post({ run: "grp/old", action: "stop" }));

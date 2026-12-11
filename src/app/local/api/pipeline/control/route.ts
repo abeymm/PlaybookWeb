@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requestStop, resumeRun, type ControlOutcome } from "@/lib/localflow/pipeline/controlServer";
+import { requestPause, requestStop, resumeRun, type ControlOutcome } from "@/lib/localflow/pipeline/controlServer";
 import { isValidRunId } from "@/lib/localflow/pipeline/paths";
 import { listRuns } from "@/lib/localflow/pipeline/server";
 import type { ControlAction, ControlError, ControlResponse } from "@/lib/localflow/pipeline/types";
@@ -43,7 +43,7 @@ async function readBody(req: Request): Promise<{ run: string; action: ControlAct
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
   const { run, action } = v as Record<string, unknown>;
-  return isValidRunId(run) && (action === "stop" || action === "resume") ? { run, action } : null;
+  return isValidRunId(run) && (action === "stop" || action === "pause" || action === "resume") ? { run, action } : null;
 }
 
 function answer(action: ControlAction, out: ControlOutcome): NextResponse {
@@ -51,7 +51,7 @@ function answer(action: ControlAction, out: ControlOutcome): NextResponse {
   return NextResponse.json({ error: out.error, detail: out.detail } satisfies ControlError, { status: out.status });
 }
 
-/** POST /local/api/pipeline/control {run, action: "stop" | "resume"} → 200 ControlResponse; 400 bad body, 413 body over 1 KB, 404 run not listed, 409 refused, 500 start failed. */
+/** POST /local/api/pipeline/control {run, action: "stop" | "pause" | "resume"} → 200 ControlResponse; 400 bad body, 413 body over 1 KB, 404 run not listed, 409 refused, 500 start failed. */
 export async function POST(req: Request) {
   const blocked = writeGate(req);
   if (blocked) return blocked;
@@ -63,6 +63,6 @@ export async function POST(req: Request) {
   const body = await readBody(req);
   if (body === null) return bad("invalid request body", 400);
   if (!listRuns(r.root).some((x) => x.id === body.run)) return bad("no such run", 404);
-  const out = body.action === "stop" ? requestStop(r.root, body.run) : await resumeRun(r.root, body.run);
+  const out = body.action === "stop" ? requestStop(r.root, body.run) : body.action === "pause" ? requestPause(r.root, body.run) : await resumeRun(r.root, body.run);
   return answer(body.action, out);
 }

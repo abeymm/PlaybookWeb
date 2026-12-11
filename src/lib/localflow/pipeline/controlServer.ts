@@ -9,7 +9,7 @@ import path from "node:path";
 import { scrubSecret } from "@/lib/localflow/book";
 import { loadIdSecret } from "@/lib/localflow/bookServer";
 import { buildResumeSpec, childEnv, RESUME_WAIT } from "./control";
-import { blockerFor, checkedFor, earlierProcessAlive, controlDirOf, forgetBlocker, stopFileOf, stopWaiting, type SpawnHandle, type SpawnRequest } from "./controlFacts";
+import { blockerFor, checkedFor, earlierProcessAlive, controlDirOf, forgetBlocker, pauseWaiting, stopWaiting, type SpawnHandle, type SpawnRequest } from "./controlFacts";
 import { isValidRunId, stateDir } from "./paths";
 import { redactIds } from "./redact";
 import type { LaunchRecord } from "./runfile";
@@ -25,6 +25,7 @@ export type ControlOutcome =
 const refuse = (error: string): ControlOutcome => ({ ok: false, status: 409, error, detail: null });
 const NOT_FOUND: ControlOutcome = { ok: false, status: 404, error: "no such run", detail: null };
 const OLD_DRIVER = "This run was started by older driver code. Stop it in its terminal with Ctrl-C.";
+const NO_PAUSE = "This run was started by driver code that has no pause. Stop is available.";
 const CONTROL_LINK = "The control folder is a link, so the console will not write there.";
 
 const isListed = (root: string, id: string, o?: ServerOpts): boolean => isValidRunId(id) && listRuns(root, o).some((r) => r.id === id);
@@ -45,7 +46,22 @@ function ensureControlDir(root: string, id: string): string | null {
   }
 }
 
-// ---- stop -------------------------------------------------------------------------------------
+// ---- stop and pause ---------------------------------------------------------------------------
+
+/** Write a request file in state/control: temp file (exclusive create, random name), then rename. */
+function writeRequest(root: string, id: string, fileName: "stop.json" | "pause.json", now: number, failure: string): ControlOutcome | null {
+  const bad = ensureControlDir(root, id);
+  if (bad) return refuse(bad);
+  const dir = controlDirOf(root, id);
+  const tmp = path.join(dir, `${fileName}.tmp-${crypto.randomBytes(8).toString("hex")}`);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ requestedAt: new Date(now).toISOString(), by: "console" }), { mode: 0o600, flag: "wx" });
+    fs.renameSync(tmp, path.join(dir, fileName));
+    return null;
+  } catch {
+    return { ok: false, status: 500, error: failure, detail: null };
+  }
+}
 
 /** Ask a live driver to stop: write state/control/stop.json (temp file, then rename). */
 export function requestStop(root: string, id: string, opts?: ServerOpts): ControlOutcome {
@@ -55,16 +71,21 @@ export function requestStop(root: string, id: string, opts?: ServerOpts): Contro
   if (run === null || !driverAlive(run, c)) return refuse("This run is not running, so there is nothing to stop.");
   if (stopWaiting(root, id)) return { ok: true, phase: "stopping", note: "A stop request is already waiting." };
   if (run.controlVersion < 1) return refuse(OLD_DRIVER);
-  const bad = ensureControlDir(root, id);
-  if (bad) return refuse(bad);
-  const tmp = path.join(controlDirOf(root, id), `stop.json.tmp-${crypto.randomBytes(8).toString("hex")}`);
-  try {
-    fs.writeFileSync(tmp, JSON.stringify({ requestedAt: new Date(c.now()).toISOString(), by: "console" }), { mode: 0o600, flag: "wx" });
-    fs.renameSync(tmp, stopFileOf(root, id));
-  } catch {
-    return { ok: false, status: 500, error: "The stop request could not be written.", detail: null };
-  }
-  return { ok: true, phase: "stopping", note: "Stop requested. The driver ends within about 40 seconds." };
+  const failed = writeRequest(root, id, "stop.json", c.now(), "The stop request could not be written.");
+  return failed ?? { ok: true, phase: "stopping", note: "Stop requested. The driver ends within about 40 seconds." };
+}
+
+/** Ask a live driver to pause: finish the running courses, start no new one, then exit (state/control/pause.json). */
+export function requestPause(root: string, id: string, opts?: ServerOpts): ControlOutcome {
+  if (!isListed(root, id, opts)) return NOT_FOUND;
+  const c = ctxOf(opts);
+  const run = readRun(root, id);
+  if (run === null || !driverAlive(run, c)) return refuse("This run is not running, so there is nothing to pause.");
+  if (run.controlVersion < 2) return refuse(NO_PAUSE);
+  if (stopWaiting(root, id)) return refuse("A stop request is already waiting. Pause is not needed.");
+  if (pauseWaiting(root, id)) return refuse("A pause request is already waiting.");
+  const failed = writeRequest(root, id, "pause.json", c.now(), "The pause request could not be written.");
+  return failed ?? { ok: true, phase: "pausing", note: "Pause requested. Running courses finish first; this can take several minutes." };
 }
 
 // ---- resume -----------------------------------------------------------------------------------
