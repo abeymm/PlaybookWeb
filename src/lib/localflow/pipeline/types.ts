@@ -290,6 +290,34 @@ export interface AddResponse {
   notAdded: NotAddedCourse[];
 }
 
+/** The one state of a course in a run. `notInThisStart`: in the work list, not in this start's list, no marker, no ledger row. */
+export type CourseStatus = "running" | "pending" | "done" | "failed" | "cutOff" | "skipped" | "other" | "notInThisStart";
+
+/** One row of the board's course table: one course, one state. No vendor ids. */
+export interface CourseRow {
+  key: string;
+  name: string | null;
+  state: string | null;
+  status: CourseStatus;
+  /** Failed: failure class. Skipped: reason. Other: the status as written. Pending: last earlier failure class. Else null. */
+  detail: string | null;
+  attempt: number | null;
+  endedAt: string | null;
+  /** Running: seconds so far. Finished: seconds taken. */
+  seconds: number | null;
+  /** 1-based place in this start's list (pending only). */
+  position: number | null;
+  thisStart: boolean;
+  mayRetry: boolean;
+  retryOnResume: boolean;
+  /** Pending: ledger rows from before this start. */
+  priorAttempts: number;
+  /** Pending: the last earlier attempt was cut off by a stop. */
+  priorInterrupted: boolean;
+  /** The work list's `class` column, only for notInThisStart rows. */
+  worklistClass: string | null;
+}
+
 export interface BoardResponse {
   run: BoardRun;
   control: RunControl;
@@ -299,6 +327,8 @@ export interface BoardResponse {
   pending: PendingItem[] | null;
   current: CurrentCard[];
   completed: CompletedItem[];
+  /** One row per course of this run, one state each (see CourseRow). */
+  courses: CourseRow[];
   generatedAt: string;
 }
 

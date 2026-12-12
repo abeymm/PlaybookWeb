@@ -12,6 +12,7 @@ import path from "node:path";
 import { isValidCourseKey } from "@/lib/localflow/config";
 import { getReviewRoot } from "@/lib/localflow/review/paths";
 import { attemptStartOf, buildCourseDetail, pickQc, writtenBeforeAttempt } from "./coursedetail";
+import { buildCourseRows } from "./courseRows";
 import { buildBoard, type Facts } from "./lanes";
 import { parseLedger, type LedgerRow, type ParsedLedger } from "./ledger";
 import { parseHoleFile } from "./holefile";
@@ -290,14 +291,16 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
   const ids = knownIds(ledger, wl.map);
   const hide = (t: string | null): string | null => (t === null ? null : redactIds(t, ids));
   const live = driverAlive(run, c);
-  const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts: makeFacts(root, id, run, markers, wl.map, ledger.rows) });
+  const facts = makeFacts(root, id, run, markers, wl.map, ledger.rows);
+  const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts });
+  const courses = buildCourseRows(b, wl.map, (key) => facts(key).name).map((x) => ({ ...x, detail: hide(x.detail), worklistClass: hide(x.worklistClass) }));
   return {
     ok: true,
     board: {
       run: boardRun(root, id, run, live, wl.changed, c),
       control: controlFor(root, id, run, live, b, opts ?? {}, c.env, c.now(), !live && earlierProcessAlive(markers, opts ?? {}), !live && lockHeldBy(root, id, c)),
       counts: b.counts, eta: b.eta, pending: b.pending?.map((x) => ({ ...x, lastPriorFailureClass: hide(x.lastPriorFailureClass) })) ?? null, current: b.current,
-      completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), generatedAt: new Date(c.now()).toISOString(),
+      completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), courses, generatedAt: new Date(c.now()).toISOString(),
     },
   };
 }

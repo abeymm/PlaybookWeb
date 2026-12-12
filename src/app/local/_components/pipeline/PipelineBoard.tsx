@@ -8,10 +8,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { EmptyState } from "@/app/admin/_components/states";
 import { fastUntilFor, pickDefaultRun, pollMs, RESUME_FAST_MS } from "@/lib/localflow/pipeline/format";
 import type { BoardResponse, ControlAction, RunsResponse } from "@/lib/localflow/pipeline/types";
-import CompletedLane from "./CompletedLane";
 import CounterStrip from "./CounterStrip";
+import CourseTable from "./CourseTable";
 import CurrentLane from "./CurrentLane";
-import PendingLane from "./PendingLane";
 import RunControlBar from "./RunControlBar";
 import RunPicker from "./RunPicker";
 import { type PollError, usePolling } from "./usePolling";
@@ -30,12 +29,9 @@ function ErrorBlock({ error }: { error: PollError }) {
 
 function Lanes({ board }: { board: BoardResponse }) {
   return (
-    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
-      <div className="order-3 min-w-0 xl:order-1"><PendingLane items={board.pending} /></div>
-      <div className="order-1 min-w-0 xl:order-2"><CurrentLane cards={board.current} runId={board.run.id} pollStamp={board.generatedAt} /></div>
-      <div className="order-2 min-w-0 xl:order-3">
-        <CompletedLane items={board.completed} runId={board.run.id} linkable={board.run.reviewLinkable} resumable={board.control.resumable} />
-      </div>
+    <div className="flex min-w-0 flex-col gap-4">
+      <CourseTable key={board.run.id} rows={board.courses} runId={board.run.id} linkable={board.run.reviewLinkable} resumable={board.control.resumable} />
+      <CurrentLane cards={board.current} runId={board.run.id} pollStamp={board.generatedAt} />
     </div>
   );
 }

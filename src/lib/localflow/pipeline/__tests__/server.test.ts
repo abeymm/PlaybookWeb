@@ -723,3 +723,38 @@ describe("the drill-down agrees with the board", () => {
     }
   });
 });
+
+describe("loadBoard courses", () => {
+  it("returns one row per course and never carries a vendor id", () => {
+    const wl = path.join(root, "worklist.csv");
+    fs.writeFileSync(wl, `golfapi_id,key,class,shard,state,region\nVENDORID-AAA-111,${K1},RUN,0,AZ,w\nVENDORID-BBB-222,${K2},RUN,0,AZ,w\nVENDORID-CCC-333,${K3},NEEDS_SEED,0,NV,w\n`);
+    makeRun(root, "a", {
+      run: runFileJson({ toRun: [K1], worklist: { path: wl, sha256: "x", rows: 3 } }),
+      ledger: [ledgerRow(K2, { golfapiId: "VENDORID-BBB-222", status: "failed", failureClass: "bad VENDORID-BBB-222 here" })],
+    });
+    const r = loadBoard(root, "a", opts());
+    if (!r.ok) throw new Error(r.error);
+    expect(r.board.courses.map((c) => [c.key, c.status])).toEqual([[K1, "pending"], [K3, "notInThisStart"], [K2, "failed"]]);
+    const text = JSON.stringify(r.board);
+    for (const v of ["VENDORID-AAA-111", "VENDORID-BBB-222", "VENDORID-CCC-333"]) expect(text).not.toContain(v);
+  });
+  it("a junk work-list key gives no row and appears nowhere in the response", () => {
+    const wl = path.join(root, "worklist.csv");
+    const junk = "JUNKKEY-" + "z".repeat(300);
+    fs.writeFileSync(wl, `golfapi_id,key,class,shard,state,region\nIDX-1,VENDORID-AAA-111,RUN,0,AZ,w\nIDX-2,${junk},RUN,0,AZ,w\nIDX-3,${K1},RUN,0,AZ,w\n`);
+    makeRun(root, "a", { run: runFileJson({ toRun: [], worklist: { path: wl, sha256: "x", rows: 3 } }) });
+    const r = loadBoard(root, "a", opts());
+    if (!r.ok) throw new Error(r.error);
+    expect(r.board.courses.map((c) => c.key)).toEqual([K1]);
+    const text = JSON.stringify(r.board);
+    expect(text).not.toContain("VENDORID-AAA-111");
+    expect(text).not.toContain("JUNKKEY-");
+  });
+  it("a run with no run file has rows from the ledger only", () => {
+    makeRun(root, "a", { ledger: [ledgerRow(K1)] });
+    const r = loadBoard(root, "a", opts());
+    if (!r.ok) throw new Error(r.error);
+    expect(r.board.courses.map((c) => c.status)).toEqual(["done"]);
+    expect(r.board.counts.pending).toBeNull();
+  });
+});
