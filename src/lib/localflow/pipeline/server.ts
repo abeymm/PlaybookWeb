@@ -64,7 +64,7 @@ const LOG_TAIL_BYTES = 12_000;
 const listCache = new Map<string, { at: number; items: RunListItem[] }>();
 const ledgerCache = new Map<string, { size: number; mtimeMs: number; parsed: ParsedLedger }>();
 const worklistCache = new Map<string, { size: number; mtimeMs: number; sha: string; map: Map<string, WorklistEntry> }>();
-const listNamesCache = new Map<string, { size: number; mtimeMs: number; wl: Map<string, WorklistEntry>; names: Map<string, string> }>();
+const listNamesCache = new Map<string, { size: number; mtimeMs: number; wl: Map<string, WorklistEntry>; idsKey: string; names: Map<string, string> }>();
 const LIST_NAMES_MAX_BYTES = 1_000_000;
 // A found name is kept forever; a miss is remembered with the key's newest ledger row, and retried only when that row changes.
 const courseFileCache = new Map<string, { size: number; mtimeMs: number; parsed: unknown }>();
@@ -202,15 +202,15 @@ function readWorklist(file: string): { map: Map<string, WorklistEntry>; sha: str
 }
 
 /** Names from the names file next to the work list (hostile data; a regular file up to 1 MB; cached by size and write time). */
-function readListNames(file: string, wl: Map<string, WorklistEntry>): Map<string, string> {
+function readListNames(file: string, wl: Map<string, WorklistEntry>, idsKey: string, pre: (raw: string) => string): Map<string, string> {
   const dest = namesFileOf(file);
   const st = lstatOrNull(dest);
   if (!st || !st.isFile() || st.size > LIST_NAMES_MAX_BYTES) return new Map();
   const hit = listNamesCache.get(dest);
-  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.wl === wl) return hit.names;
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.wl === wl && hit.idsKey === idsKey) return hit.names;
   try {
-    const names = parseListNames(fs.readFileSync(dest, "utf8"), (k) => wl.has(k));
-    listNamesCache.set(dest, { size: st.size, mtimeMs: st.mtimeMs, wl, names });
+    const names = parseListNames(fs.readFileSync(dest, "utf8"), (k) => wl.has(k), pre);
+    listNamesCache.set(dest, { size: st.size, mtimeMs: st.mtimeMs, wl, idsKey, names });
     return names;
   } catch {
     return new Map();
@@ -312,7 +312,7 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
   const ids = knownIds(ledger, wl.map);
   const hide = (t: string | null): string | null => (t === null ? null : redactIds(t, ids));
   const live = driverAlive(run, c);
-  const listNames = new Map([...(wl.file ? readListNames(wl.file, wl.map) : new Map<string, string>())].map(([k, n]) => [k, hide(n) ?? n]));
+  const listNames = new Map([...(wl.file ? readListNames(wl.file, wl.map, ids.join("\0"), (t) => hide(t) ?? t) : new Map<string, string>())].map(([k, n]) => [k, hide(n) ?? n]));
   const facts = makeFacts(root, id, run, markers, wl.map, ledger.rows, listNames);
   const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts });
   const courses = buildCourseRows(b, wl.map, (key) => facts(key).name).map((x) => ({ ...x, detail: hide(x.detail), worklistClass: hide(x.worklistClass) }));

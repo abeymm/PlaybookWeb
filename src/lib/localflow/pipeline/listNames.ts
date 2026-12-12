@@ -10,7 +10,8 @@ import { cleanName, isObj } from "./plan";
 export const namesFileOf = (worklistPath: string): string => `${worklistPath}.names.json`;
 
 /** key -> display name, for entries that pass every check; empty for anything but the exact shape. */
-export function parseListNames(text: string, isListKey: (key: string) => boolean): Map<string, string> {
+/** `pre` runs on the raw name text BEFORE `cleanName` cuts it (the server hides vendor ids there, so a cut cannot leave a piece of one). */
+export function parseListNames(text: string, isListKey: (key: string) => boolean, pre: (raw: string) => string = (t) => t): Map<string, string> {
   const out = new Map<string, string>();
   let v: unknown;
   try {
@@ -21,7 +22,7 @@ export function parseListNames(text: string, isListKey: (key: string) => boolean
   if (!isObj(v) || v.names !== 1 || !isObj(v.courses)) return out;
   for (const [key, e] of Object.entries(v.courses)) {
     if (!isValidCourseKey(key) || !isListKey(key) || !isObj(e)) continue;
-    const name = cleanName(e.name);
+    const name = cleanName(typeof e.name === "string" ? pre(e.name) : e.name);
     if (typeof name === "string") out.set(key, name);
   }
   return out;

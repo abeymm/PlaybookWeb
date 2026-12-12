@@ -803,6 +803,12 @@ describe("loadBoard courses", () => {
       const { r } = setup(names({ [K3]: { name: "Desert Pines" }, "44444444-4444-4444-8444-444444444444": { name: "Stranger" } }));
       expect(JSON.stringify(r.board)).not.toContain("Stranger");
     });
+    it("PRIVACY: an id that crosses the 120-character cut leaves no piece of 6 or more characters", () => {
+      const { r } = setup(names({ [K3]: { name: "x".repeat(108) + "VENDORID-AAA-111 tail" } }));
+      const text = JSON.stringify(r.board);
+      const id = "VENDORID-AAA-111";
+      for (let i = 0; i + 6 <= id.length; i++) for (let n = 6; i + n <= id.length; n++) expect(text, id.slice(i, i + n)).not.toContain(id.slice(i, i + n));
+    });
     it("PRIVACY: an id used as a name or as a key reaches no part of the response", () => {
       const { r } = setup(names({ "VENDORID-AAA-111": { name: "Club" }, [K3]: { name: "VENDORID-CCC-333 Pines" }, [K2]: { name: "Top VENDORID-BBB-222" } }));
       const text = JSON.stringify(r.board);
