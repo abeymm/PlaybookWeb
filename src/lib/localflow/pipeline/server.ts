@@ -26,6 +26,7 @@ import { holeProgress } from "./holes";
 import { blockerFor, controlFor, earlierProcessAlive, lockHeldBy, resetControlCaches, type ControlDeps } from "./controlFacts";
 import type { BoardResponse, BoardRun, CourseDetailResponse, FinalResponse, HoleResponse, LogResponse, MergedResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
+import { namesFileOf, parseListNames } from "./listNames";
 
 export type Failure = { ok: false; status: number; error: string };
 const fail = (status: number, error: string): Failure => ({ ok: false, status, error });
@@ -63,6 +64,8 @@ const LOG_TAIL_BYTES = 12_000;
 const listCache = new Map<string, { at: number; items: RunListItem[] }>();
 const ledgerCache = new Map<string, { size: number; mtimeMs: number; parsed: ParsedLedger }>();
 const worklistCache = new Map<string, { size: number; mtimeMs: number; sha: string; map: Map<string, WorklistEntry> }>();
+const listNamesCache = new Map<string, { size: number; mtimeMs: number; wl: Map<string, WorklistEntry>; names: Map<string, string> }>();
+const LIST_NAMES_MAX_BYTES = 1_000_000;
 // A found name is kept forever; a miss is remembered with the key's newest ledger row, and retried only when that row changes.
 const courseFileCache = new Map<string, { size: number; mtimeMs: number; parsed: unknown }>();
 const nameCache = new Map<string, { name: string } | { missStamp: string }>();
@@ -72,6 +75,7 @@ export function resetPipelineCaches(): void {
   listCache.clear();
   ledgerCache.clear();
   worklistCache.clear();
+  listNamesCache.clear();
   nameCache.clear();
   courseFileCache.clear();
   resetControlCaches();
@@ -197,6 +201,22 @@ function readWorklist(file: string): { map: Map<string, WorklistEntry>; sha: str
   }
 }
 
+/** Names from the names file next to the work list (hostile data; a regular file up to 1 MB; cached by size and write time). */
+function readListNames(file: string, wl: Map<string, WorklistEntry>): Map<string, string> {
+  const dest = namesFileOf(file);
+  const st = lstatOrNull(dest);
+  if (!st || !st.isFile() || st.size > LIST_NAMES_MAX_BYTES) return new Map();
+  const hit = listNamesCache.get(dest);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.wl === wl) return hit.names;
+  try {
+    const names = parseListNames(fs.readFileSync(dest, "utf8"), (k) => wl.has(k));
+    listNamesCache.set(dest, { size: st.size, mtimeMs: st.mtimeMs, wl, names });
+    return names;
+  } catch {
+    return new Map();
+  }
+}
+
 function readTiming(root: string, id: string, key: string): Timing | null {
   const raw = readJsonFile(timingPath(root, id, key));
   return raw === null ? null : parseTiming(raw);
@@ -232,20 +252,21 @@ function rowStamps(rows: LedgerRow[]): Map<string, string> {
   return new Map(rows.map((r) => [r.key, `${r.attempt}|${r.started}|${r.ended}|${r.status}`]));
 }
 
-function makeFacts(root: string, id: string, run: RunFile | null, markers: Marker[], wl: Map<string, WorklistEntry>, rows: LedgerRow[]): (key: string) => Facts {
+/** `fallback` (names file) names only a course the run gives no name. */
+function makeFacts(root: string, id: string, run: RunFile | null, markers: Marker[], wl: Map<string, WorklistEntry>, rows: LedgerRow[], fallback: Map<string, string>): (key: string) => Facts {
   const byKey = new Map(markers.map((m) => [m.key, m]));
   const stamps = rowStamps(rows);
   return (key) => {
     const state = wl.get(key)?.state ?? null;
     const m = byKey.get(key);
-    if (!m) return { name: nameFor(root, id, key, stamps.get(key) ?? null), state, stages: [], holes: { expected: null, done: [], kept: [], lastHole: null, lastKeptHole: null } };
+    if (!m) return { name: nameFor(root, id, key, stamps.get(key) ?? null) ?? fallback.get(key) ?? null, state, stages: [], holes: { expected: null, done: [], kept: [], lastHole: null, lastKeptHole: null } };
     const timing = readTiming(root, id, key);
     if (timing?.name) nameCache.set(`${root}\0${id}\0${key}`, { name: timing.name });
     const stages = run === null ? [] : stageCells({
       stageOrder: run.stageOrder, optionalStages: run.optionalStages, stagesArg: run.stagesArg, defaultStages: run.defaultStages,
       courseRunFlags: run.courseRunFlags, timing, attemptStartedAt: m.started,
     });
-    return { name: timing?.name ?? null, state, stages, holes: holeProgress(listHoles(root, id, key), Date.parse(m.started), timing?.holes ?? null) };
+    return { name: timing?.name ?? fallback.get(key) ?? null, state, stages, holes: holeProgress(listHoles(root, id, key), Date.parse(m.started), timing?.holes ?? null) };
   };
 }
 
@@ -259,12 +280,12 @@ function boardRun(root: string, id: string, run: RunFile | null, live: boolean, 
 }
 
 /** The work list named by run.json, read only when it lies inside the runs root; otherwise it counts as unreadable. */
-function loadWorklist(root: string, run: RunFile | null): { map: Map<string, WorklistEntry>; changed: boolean } {
-  if (!run?.worklist) return { map: new Map(), changed: false };
+function loadWorklist(root: string, run: RunFile | null): { map: Map<string, WorklistEntry>; changed: boolean; file: string | null } {
+  if (!run?.worklist) return { map: new Map(), changed: false, file: null };
   const file = path.resolve(run.worklist.path);
   const w = file.startsWith(root + path.sep) ? readWorklist(file) : null;
-  if (!w) return { map: new Map(), changed: true };
-  return { map: w.map, changed: run.worklist.sha256 !== null && w.sha !== run.worklist.sha256 };
+  if (!w) return { map: new Map(), changed: true, file: null };
+  return { map: w.map, changed: run.worklist.sha256 !== null && w.sha !== run.worklist.sha256, file };
 }
 
 const knownIds = (ledger: ParsedLedger, wl: Map<string, WorklistEntry>): string[] => [
@@ -291,7 +312,8 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
   const ids = knownIds(ledger, wl.map);
   const hide = (t: string | null): string | null => (t === null ? null : redactIds(t, ids));
   const live = driverAlive(run, c);
-  const facts = makeFacts(root, id, run, markers, wl.map, ledger.rows);
+  const listNames = new Map([...(wl.file ? readListNames(wl.file, wl.map) : new Map<string, string>())].map(([k, n]) => [k, hide(n) ?? n]));
+  const facts = makeFacts(root, id, run, markers, wl.map, ledger.rows, listNames);
   const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts });
   const courses = buildCourseRows(b, wl.map, (key) => facts(key).name).map((x) => ({ ...x, detail: hide(x.detail), worklistClass: hide(x.worklistClass) }));
   return {

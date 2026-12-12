@@ -750,6 +750,66 @@ describe("loadBoard courses", () => {
     expect(text).not.toContain("VENDORID-AAA-111");
     expect(text).not.toContain("JUNKKEY-");
   });
+  describe("names file next to the work list", () => {
+    const listText = `golfapi_id,key,class,shard,state,region\nVENDORID-AAA-111,${K1},RUN,0,AZ,w\nVENDORID-BBB-222,${K2},RUN,0,AZ,w\nVENDORID-CCC-333,${K3},RUN,0,NV,w\n`;
+    const names = (courses: Record<string, unknown>): string => JSON.stringify({ names: 1, courses });
+    function setup(namesText: string | null, spec: Parameters<typeof makeRun>[2] = {}) {
+      const wl = path.join(root, "worklist.csv");
+      fs.writeFileSync(wl, listText);
+      if (namesText !== null) fs.writeFileSync(`${wl}.names.json`, namesText);
+      makeRun(root, "a", { run: runFileJson({ toRun: [K1], worklist: { path: wl, sha256: "x", rows: 3 } }), ...spec });
+      const r = loadBoard(root, "a", opts());
+      if (!r.ok) throw new Error(r.error);
+      return { r, wl };
+    }
+    const nameOf = (r: ReturnType<typeof setup>["r"], key: string) => r.board.courses.find((c) => c.key === key)?.name;
+
+    it("a never-started list row and a pending row get their name from the file", () => {
+      const { r } = setup(names({ [K1]: { name: "Pebble Links", city: "Reno", state: "NV" }, [K3]: { name: "Desert Pines" } }));
+      expect(nameOf(r, K3)).toBe("Desert Pines");
+      expect(nameOf(r, K1)).toBe("Pebble Links");
+      expect(r.board.pending?.find((p) => p.key === K1)?.name).toBe("Pebble Links");
+      expect(nameOf(r, K2)).toBeNull();
+    });
+    it("a name from the run wins over the file", () => {
+      const { r } = setup(names({ [K2]: { name: "File Name" } }), {
+        ledger: [ledgerRow(K2, { golfapiId: "VENDORID-BBB-222" })], timing: { [K2]: timingJson(K2, { seed: T1 }) },
+      });
+      expect(nameOf(r, K2)).toBe("Some Golf Links");
+    });
+    it("a file over 1 MB is ignored", () => {
+      const big = names({ [K3]: { name: "Desert Pines" } }) + " ".repeat(1_000_001);
+      expect(nameOf(setup(big).r, K3)).toBeNull();
+    });
+    it("a symlinked names file is ignored", () => {
+      const real = path.join(root, "real-names.json");
+      fs.writeFileSync(real, names({ [K3]: { name: "Desert Pines" } }));
+      const wl = path.join(root, "worklist.csv");
+      fs.writeFileSync(wl, listText);
+      fs.symlinkSync(real, `${wl}.names.json`);
+      makeRun(root, "a", { run: runFileJson({ toRun: [], worklist: { path: wl, sha256: "x", rows: 3 } }) });
+      const r = loadBoard(root, "a", opts());
+      if (!r.ok) throw new Error(r.error);
+      expect(r.board.courses.find((c) => c.key === K3)?.name).toBeNull();
+    });
+    it("a missing, malformed or wrong-shaped file leaves names null", () => {
+      for (const t of [null, "{oops", JSON.stringify({ names: 2, courses: {} })]) {
+        resetPipelineCaches();
+        fs.rmSync(path.join(root, "a"), { recursive: true, force: true });
+        expect(nameOf(setup(t).r, K3), String(t)).toBeNull();
+      }
+    });
+    it("a key that is not in the list is not used", () => {
+      const { r } = setup(names({ [K3]: { name: "Desert Pines" }, "44444444-4444-4444-8444-444444444444": { name: "Stranger" } }));
+      expect(JSON.stringify(r.board)).not.toContain("Stranger");
+    });
+    it("PRIVACY: an id used as a name or as a key reaches no part of the response", () => {
+      const { r } = setup(names({ "VENDORID-AAA-111": { name: "Club" }, [K3]: { name: "VENDORID-CCC-333 Pines" }, [K2]: { name: "Top VENDORID-BBB-222" } }));
+      const text = JSON.stringify(r.board);
+      for (const v of ["VENDORID-AAA-111", "VENDORID-BBB-222", "VENDORID-CCC-333"]) expect(text).not.toContain(v);
+      expect(nameOf(r, K3)).toContain("Pines");
+    });
+  });
   it("a run with no run file has rows from the ledger only", () => {
     makeRun(root, "a", { ledger: [ledgerRow(K1)] });
     const r = loadBoard(root, "a", opts());
