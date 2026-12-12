@@ -266,8 +266,9 @@ export function usesOwnColumns(l: LaunchRecord): boolean {
 
 // ---- run again ---------------------------------------------------------------------------------
 
-/** The steps a "run again" may start from (never seed or prefetch). The driver has the last word. */
-export const RERUN_START_STAGES: readonly string[] = ["generate", "osmfill", "greens", "tees", "elevation", "sidecar", "trees", "cutout", "eval", "compat", "qc", "reviewpack"];
+/** The steps a "run again" may start from (never seed or prefetch). The driver has the last word.
+ *  No trees: its 50 m cut needs the side file planned with it, and sidecar runs before trees, so starting at trees leaves a stale green grid. */
+export const RERUN_START_STAGES: readonly string[] = ["generate", "osmfill", "greens", "tees", "elevation", "sidecar", "cutout", "eval", "compat", "qc", "reviewpack"];
 export const MAX_RERUN_KEYS = 10;
 
 /** The steps a "run again" of this run may start from: the run's recorded step list (its `--stages` value, else the run file's

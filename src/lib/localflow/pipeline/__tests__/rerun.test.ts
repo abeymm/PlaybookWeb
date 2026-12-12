@@ -63,7 +63,12 @@ describe("rerunStagesFor", () => {
   it("the owner's shape: the long --stages list plus --cutout", () => {
     const order = ["seed", "generate", "osmfill", "greens", "tees", "elevation", "sidecar", "trees", "cutout", "eval", "compat", "qc", "reviewpack"];
     const a = ["--out-root", "/real/run", "--worklist", "/PB/wl.csv", "--stages", "seed,generate,osmfill,greens,tees,elevation,sidecar,trees,eval,compat,qc,reviewpack", "--cutout"];
-    expect(rerunStagesFor(mkRun(a, { stageOrder: order }))).toEqual(order.slice(1));
+    expect(rerunStagesFor(mkRun(a, { stageOrder: order }))).toEqual(order.slice(1).filter((x) => x !== "trees"));
+  });
+  it("never offers trees, even when the run has it", () => {
+    const a = ["--out-root", "/real/run", "--worklist", "/PB/wl.csv", "--stages", "seed,generate,sidecar,trees,eval"];
+    expect(rerunStagesFor(mkRun(a, { stageOrder: ["seed", "generate", "sidecar", "trees", "eval"] }))).toEqual(["generate", "sidecar", "eval"]);
+    expect(rerunInputBlocker(mkRun(a, { stageOrder: ["seed", "generate", "sidecar", "trees", "eval"] }), [K1], "trees")).toBe(BAD_RERUN_FROM);
   });
   it("is empty for a launch that does not parse or a run without a launch", () => {
     expect(rerunStagesFor(mkRun(["--nope"]))).toEqual([]);
@@ -72,7 +77,8 @@ describe("rerunStagesFor", () => {
   it("the allowed list never holds seed or prefetch", () => {
     expect(RERUN_START_STAGES).not.toContain("seed");
     expect(RERUN_START_STAGES).not.toContain("prefetch");
-    expect(RERUN_START_STAGES).toHaveLength(12);
+    expect(RERUN_START_STAGES).not.toContain("trees");
+    expect(RERUN_START_STAGES).toHaveLength(11);
   });
 });
 
