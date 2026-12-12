@@ -71,6 +71,9 @@ const LIST_NAMES_MAX_BYTES = 1_000_000;
 const courseFileCache = new Map<string, { size: number; mtimeMs: number; parsed: unknown }>();
 const nameCache = new Map<string, { name: string } | { missStamp: string }>();
 
+/** Forget the cached run list of a root (a new run folder was just made). */
+export const forgetRunList = (root: string): void => void listCache.delete(root);
+
 /** Forget every cache (tests). */
 export function resetPipelineCaches(): void {
   listCache.clear();
@@ -84,7 +87,7 @@ export function resetPipelineCaches(): void {
 
 // ---- small fs helpers -------------------------------------------------------------------------
 
-function lstatOrNull(p: string): fs.Stats | null {
+export function lstatOrNull(p: string): fs.Stats | null {
   try {
     return fs.lstatSync(p);
   } catch {
@@ -114,7 +117,7 @@ function childFolders(dir: string): string[] {
 
 // ---- run list ---------------------------------------------------------------------------------
 
-function isRunFolder(dir: string): boolean {
+export function isRunFolder(dir: string): boolean {
   if (!isRealDir(path.join(dir, "state"))) return false;
   return isRealFile(path.join(dir, "state", "run.json")) || isRealFile(path.join(dir, "state", "ledger.jsonl"));
 }
@@ -130,7 +133,7 @@ function listItem(root: string, id: string, c: Ctx): RunListItem {
   const times = [runStat, ledgerStat].flatMap((s) => (s?.isFile() ? [s.mtimeMs] : []));
   return {
     id, hasRunFile: run !== null, hasLedger: ledgerStat?.isFile() === true, startedAt: run?.startedAt ?? null,
-    changedAt: times.length ? new Date(Math.max(...times)).toISOString() : null, live: driverAlive(run, c),
+    changedAt: times.length ? new Date(Math.max(...times)).toISOString() : null, live: driverAlive(run, c), workers: run?.workers ?? null,
   };
 }
 

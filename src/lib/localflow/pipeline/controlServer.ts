@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { scrubSecret } from "@/lib/localflow/book";
 import { loadIdSecret } from "@/lib/localflow/bookServer";
-import { ALREADY_RUNNING, buildRerunSpec, buildResumeSpec, childEnv, LOCK_HELD, RESUME_WAIT, rerunInputBlocker, rerunToken, START_WAIT, WL_CHANGED_AFTER_PREVIEW } from "./control";
+import { ALREADY_RUNNING, buildRerunSpec, buildResumeSpec, childEnv, LOCK_HELD, RESUME_WAIT, rerunInputBlocker, rerunToken, START_WAIT, WL_CHANGED_AFTER_PREVIEW, type CheckedPaths } from "./control";
 import { blockerFor, checkedFor, currentWorklistSha, earlierProcessAlive, controlDirOf, forgetBlocker, lockHeldBy, pauseWaiting, stopWaiting, worklistRealPath, type PlanRequest, type PlanResult, type SpawnHandle, type SpawnRequest } from "./controlFacts";
 import { ADDING, addInProgress, beginStart } from "./listLocks";
 import { buildPlanSpec, parsePlanLine, toPlanResponse } from "./plan";
@@ -43,7 +43,7 @@ function rerunBlocked(root: string, id: string, run: RunFile, r: RerunSpec): str
   return r.keys.every((k) => known.has(k)) ? null : UNKNOWN_COURSE;
 }
 
-const isListed = (root: string, id: string, o?: ServerOpts): boolean => isValidRunId(id) && listRuns(root, o).some((r) => r.id === id);
+export const isListed = (root: string, id: string, o?: ServerOpts): boolean => isValidRunId(id) && listRuns(root, o).some((r) => r.id === id);
 
 /** Make sure state and state/control are real folders (create control when missing); a sentence when not. */
 function ensureControlDir(root: string, id: string): string | null {
@@ -185,28 +185,45 @@ function begin(root: string, id: string, opts: ServerOpts | undefined, c: Ctx, g
   if (run.launch === null) return refuse("The recorded start command is missing.");
   const bad = ensureControlDir(root, id);
   if (bad) return refuse(bad);
+  const s = loadSecrets(run.launch, opts, c);
+  if (!("secrets" in s)) return s;
+  const checked = checkedFor(root, id, run, opts ?? {}, c.env);
+  if (checked === null) return refuse("The recorded start command is missing.");
+  const spec = rerun === undefined ? buildResumeSpec(run.launch, checked) : buildRerunSpec(run.launch, checked, rerun.keys, rerun.from, false);
+  return spawnChild(root, id, run.launch, spec, s, opts, c, rerun !== undefined ? "rerun" : confirm === undefined ? "resume" : "start", run.startedAt, rerun !== undefined);
+}
+
+type Loaded = { secrets: Record<string, string>; scrub: (t: string) => string };
+
+/** The secrets the recorded start asks for (id secret from the Keychain, GolfAPI key from the console's environment) and the scrub that hides them. */
+function loadSecrets(launch: LaunchRecord, opts: ServerOpts | undefined, c: Ctx): Loaded | Refused {
   const secrets: Record<string, string> = {};
-  if (run.launch.secretEnv.includes("PLAYBOOK_ID_SECRET")) {
+  if (launch.secretEnv.includes("PLAYBOOK_ID_SECRET")) {
     const v = (opts?.loadSecret ?? loadIdSecret)();
     if (!v) return refuse("The setting PLAYBOOK_ID_SECRET is not available to the console.");
     secrets.PLAYBOOK_ID_SECRET = v;
   }
-  if (run.launch.secretEnv.includes("GOLFAPI_KEY") && c.env.GOLFAPI_KEY) secrets.GOLFAPI_KEY = c.env.GOLFAPI_KEY;
+  if (launch.secretEnv.includes("GOLFAPI_KEY") && c.env.GOLFAPI_KEY) secrets.GOLFAPI_KEY = c.env.GOLFAPI_KEY;
   const scrub = opts?.scrub ?? ((t: string) => scrubSecret(scrubSecret(t, secrets.PLAYBOOK_ID_SECRET), secrets.GOLFAPI_KEY));
-  const checked = checkedFor(root, id, run, opts ?? {}, c.env);
-  if (checked === null) return refuse("The recorded start command is missing.");
-  const spec = rerun === undefined ? buildResumeSpec(run.launch, checked) : buildRerunSpec(run.launch, checked, rerun.keys, rerun.from, false);
+  return { secrets, scrub };
+}
+
+/** Open the driver log in state/control and start the child (detached, clean environment). Synchronous: nothing can slip in after the checks. */
+function spawnChild(
+  root: string, id: string, launch: LaunchRecord, spec: { command: string; args: string[]; cwd: string }, s: Loaded, opts: ServerOpts | undefined, c: Ctx,
+  word: string, prevStartedAt: string, rerun: boolean,
+): Begun | ControlOutcome {
   let fd: number | null = null;
   try {
-    const log = openLog(controlDirOf(root, id), c.now(), rerun !== undefined ? "rerun" : confirm === undefined ? "resume" : "start");
+    const log = openLog(controlDirOf(root, id), c.now(), word);
     fd = log.fd;
     const req: SpawnRequest = {
       command: spec.command, args: spec.args,
-      options: { cwd: spec.cwd, env: childEnv(c.env, run.launch, secrets), detached: true, stdio: ["ignore", log.fd, log.fd] },
+      options: { cwd: spec.cwd, env: childEnv(c.env, launch, s.secrets), detached: true, stdio: ["ignore", log.fd, log.fd] },
     };
     const handle = (opts?.spawnDetached ?? realSpawn)(req);
     handle.unref();
-    return { handle, logFile: log.file, prevStartedAt: run.startedAt, launch: run.launch, scrub, rerun: rerun !== undefined };
+    return { handle, logFile: log.file, prevStartedAt, launch, scrub: s.scrub, rerun };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return refuse("A start log with this time already exists. Try again in a second.");
     return { ok: false, status: 500, error: "The driver could not be started.", detail: null };
@@ -298,6 +315,20 @@ export const startRun = (root: string, id: string, sha: string, startedAt: strin
 /** Run the chosen finished courses again from one step, only when `token` (from the check the owner saw) matches these keys and step, the work list hash now and the run's current `startedAt`. */
 export const rerunStart = (root: string, id: string, keys: string[], from: string, token: string, opts?: ServerOpts): Promise<ControlOutcome> =>
   launchRun(root, id, opts, undefined, { keys, from, token });
+
+/** Start the driver of a NEW run folder (state/control already made and checked by the caller) from a composed, checked start.
+ *  The same spawn, environment and wait as Start: a driver that ends with an error is a failure; a run file that is not there yet
+ *  answers ok with the "Still starting" note (phase "paused"). The caller holds the one-at-a-time guard. */
+export async function launchNewRun(root: string, id: string, launch: LaunchRecord, checked: CheckedPaths, opts?: ServerOpts): Promise<ControlOutcome> {
+  const c = ctxOf(opts);
+  const s = loadSecrets(launch, opts, c);
+  if (!("secrets" in s)) return s;
+  const begun = spawnChild(root, id, launch, buildResumeSpec(launch, checked), s, opts, c, "start", "", false);
+  if (!("handle" in begun)) return begun;
+  const out = await waitForStart(root, id, begun, opts, c);
+  forgetBlocker(root, id);
+  return out;
+}
 
 // ---- plan -------------------------------------------------------------------------------------
 

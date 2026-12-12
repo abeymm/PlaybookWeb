@@ -95,7 +95,7 @@ export const stopWaiting = (root: string, id: string): boolean => exists(stopFil
 /** True when a pause request file waits in state/control. */
 export const pauseWaiting = (root: string, id: string): boolean => exists(pauseFileOf(root, id));
 
-function realOrNull(p: string): string | null {
+export function realOrNull(p: string): string | null {
   try {
     return fs.realpathSync(p);
   } catch {

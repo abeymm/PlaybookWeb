@@ -1,0 +1,142 @@
+"use client";
+
+// NewRunDialog — "New run": copy the settings of an existing run under a new name. "Check" asks the console what would be made
+// (nothing is written); "Create run" makes it only with the token of that check. Editing any field clears the check.
+// Same look and focus rules as StartDialog: a fixed overlay, Esc and Cancel close it (not while busy), focus returns to the opener.
+
+import { useEffect, useId, useRef, useState } from "react";
+import { defaultTemplate, folderPrefill, NO_TEMPLATE_TEXT, planLines } from "@/lib/localflow/pipeline/newRunText";
+import type { NewRunPlan, RunListEntry } from "@/lib/localflow/pipeline/types";
+import { postNewRunBody } from "./controlApi";
+import type { ControlFailure } from "./RunControlBar";
+import { ErrorBox } from "./StartDialog";
+
+const FIELD = "min-w-0 rounded border border-border bg-card px-2 py-1 text-sm";
+
+export default function NewRunDialog({ runs, openRun, onCreated, onClose }: { runs: RunListEntry[]; openRun: string | null; onCreated: (id: string) => void; onClose: () => void }) {
+  const titleId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<Element | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  const creatingRef = useRef(false);
+  const first = defaultTemplate(runs, openRun);
+  const firstRun = runs.find((r) => r.id === first);
+  const [template, setTemplate] = useState(first ?? "");
+  const [name, setName] = useState("");
+  const [folder, setFolder] = useState(first === null ? "" : folderPrefill(first));
+  const [workers, setWorkers] = useState(String(firstRun?.workers ?? 1));
+  const [plan, setPlan] = useState<NewRunPlan | null>(null);
+  const [failure, setFailure] = useState<ControlFailure | null>(null);
+  const [busy, setBusy] = useState<"check" | "create" | null>(null);
+  useEffect(() => {
+    closeRef.current = onClose;
+    creatingRef.current = busy === "create";
+  });
+
+  useEffect(() => {
+    openerRef.current = document.activeElement;
+    cancelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return creatingRef.current ? undefined : closeRef.current();
+      if (e.key !== "Tab") return;
+      const items = dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input, select");
+      if (!items || items.length === 0) return;
+      const firstItem = items[0];
+      const last = items[items.length - 1];
+      const at = document.activeElement;
+      if (e.shiftKey && (at === firstItem || !dialogRef.current?.contains(at))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (at === last || !dialogRef.current?.contains(at))) {
+        e.preventDefault();
+        firstItem.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (openerRef.current instanceof HTMLElement) openerRef.current.focus();
+    };
+  }, []);
+
+  const changed = (set: (v: string) => void) => (e: { target: { value: string } }) => {
+    set(e.target.value);
+    setPlan(null);
+    setFailure(null);
+  };
+  const pickTemplate = (id: string) => {
+    setTemplate(id);
+    setFolder(folderPrefill(id));
+    setWorkers(String(runs.find((r) => r.id === id)?.workers ?? 1));
+    setPlan(null);
+    setFailure(null);
+  };
+
+  const ask = async (action: "plan" | "create") => {
+    if (busy) return;
+    if (!/^\d{1,3}$/.test(workers)) return setFailure({ error: "Workers must be a whole number.", detail: null });
+    if (action === "create" && !plan) return;
+    setBusy(action === "plan" ? "check" : "create");
+    setFailure(null);
+    const body = { template, name, folder, workers: Number(workers) };
+    const r = await postNewRunBody(action === "plan" ? { action, ...body } : { action, ...body, token: (plan as NewRunPlan).token });
+    setBusy(null);
+    if (!r.ok) {
+      setFailure(r.failure);
+      if (action === "create") setPlan(null);
+      return;
+    }
+    if (action === "plan") return setPlan(r.body as NewRunPlan);
+    onCreated((r.body as { run: string }).run);
+  };
+
+  const usable = runs.filter((r) => r.canCopy);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex max-h-full w-[calc(100vw-1rem)] max-w-md min-w-0 flex-col gap-3 overflow-y-auto rounded border border-border bg-card p-4 text-sm shadow-lg">
+        <h2 id={titleId} className="text-base font-semibold">New run</h2>
+        {usable.length === 0 ? (
+          <p className="break-words">{NO_TEMPLATE_TEXT}</p>
+        ) : (
+          <>
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">Copy settings from</span>
+              <select value={template} onChange={(e) => pickTemplate(e.target.value)} className={FIELD}>
+                {usable.map((r) => <option key={r.id} value={r.id}>{r.id}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">Name</span>
+              <input value={name} onChange={changed(setName)} maxLength={64} autoComplete="off" spellCheck={false} className={FIELD} />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">Folder</span>
+              <input value={folder} onChange={changed(setFolder)} maxLength={64} autoComplete="off" spellCheck={false} className={FIELD} />
+              <span className="text-xs text-muted-foreground">Runs are grouped by folder</span>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">Workers</span>
+              <input value={workers} onChange={changed(setWorkers)} inputMode="numeric" maxLength={3} autoComplete="off" className={`${FIELD} w-24`} />
+            </label>
+            {plan && <ul className="flex flex-col gap-0.5 break-words">{planLines(plan).map((l) => <li key={l}>{l}</li>)}</ul>}
+          </>
+        )}
+        {failure && <ErrorBox failure={failure} />}
+        <div className="flex flex-wrap justify-end gap-2">
+          <button ref={cancelRef} type="button" disabled={busy === "create"} onClick={onClose} className="rounded border border-border px-3 py-1 disabled:opacity-60">Cancel</button>
+          {usable.length > 0 && !plan && (
+            <button type="button" disabled={busy !== null || name === ""} onClick={() => void ask("plan")} className="rounded border border-border px-3 py-1 disabled:opacity-60">
+              {busy === "check" ? "Checking…" : "Check"}
+            </button>
+          )}
+          {plan && (
+            <button type="button" disabled={busy !== null} onClick={() => void ask("create")} className="rounded border border-border px-3 py-1 disabled:opacity-60">
+              {busy === "create" ? "Creating…" : "Create run"}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

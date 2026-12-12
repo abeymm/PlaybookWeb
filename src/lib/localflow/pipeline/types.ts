@@ -19,10 +19,17 @@ export interface RunListItem {
   changedAt: string | null;
   /** The driver process named in run.json is alive on this machine. */
   live: boolean;
+  /** run.json `workers`, or null (the "New run" dialog prefills it). */
+  workers: number | null;
+}
+
+/** A run of the runs answer: `canCopy` is true when its recorded start passes the launch check, so a new run may copy its settings. */
+export interface RunListEntry extends RunListItem {
+  canCopy: boolean;
 }
 
 export interface RunsResponse {
-  runs: RunListItem[];
+  runs: RunListEntry[];
 }
 
 export type StageState = "done" | "running" | "waiting" | "skipped" | "off" | "kept";
@@ -508,4 +515,37 @@ export interface CourseDetailResponse {
 
 export interface ApiError {
   error: string;
+}
+
+// ---- new run ----------------------------------------------------------------------------------
+
+/** Body of POST /local/api/pipeline/newrun. `token` only with "create". */
+export interface NewRunRequest {
+  action: "plan" | "create";
+  template: RunId;
+  name: string;
+  folder: string;
+  workers: number;
+  token?: string;
+}
+
+/** The "Check" answer of a new run: validated values and fixed labels only (no path, no command text). */
+export interface NewRunPlan {
+  ok: true;
+  run: RunId;
+  steps: string[];
+  workers: number;
+  timeoutMin: number | null;
+  pictureYear: string | null;
+  notCopied: ("limit" | "shards")[];
+  freeGiB: number | null;
+  retry: boolean;
+  token: string;
+}
+
+export interface NewRunCreated {
+  ok: true;
+  run: RunId;
+  /** Only when the driver was started but its run file did not show up yet ("Still starting…"). */
+  note?: string;
 }

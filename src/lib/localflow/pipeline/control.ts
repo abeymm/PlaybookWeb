@@ -31,7 +31,7 @@ export interface ControlFacts {
 }
 
 const KNOWN_SECRETS = ["PLAYBOOK_ID_SECRET", "GOLFAPI_KEY"];
-const DRIVER_VALUE = new Set(["--worklist", "--db-dir", "--out-root", "--shards", "--limit", "--workers", "--timeout-min", "--max-frame-m", "--id-col", "--key-col", "--class-col", "--shard-col", "--stages"]);
+export const DRIVER_VALUE = new Set(["--worklist", "--db-dir", "--out-root", "--shards", "--limit", "--workers", "--timeout-min", "--max-frame-m", "--id-col", "--key-col", "--class-col", "--shard-col", "--stages"]);
 const DRIVER_BOOL = new Set(["--allow-partial-greens", "--allow-centerline-fallback", "--cutout"]);
 const TAIL_VALUE = new Set(["--labeler-model", "--bunker-model", "--green-model", "--green-osm-index"]);
 const TAIL_BOOL = new Set(["--read-stats"]);
@@ -88,7 +88,7 @@ const BAD_VALUE = (f: string): string => `The recorded start command has a value
 export const STAGES = new Set(["seed", "generate", "osmfill", "greens", "tees", "elevation", "sidecar", "trees", "cutout", "eval", "compat", "qc", "reviewpack"]);
 const whole = (min: number, max: number) => (v: string): boolean => /^[1-9][0-9]{0,9}$/.test(v) && Number(v) >= min && Number(v) <= max;
 const COLUMN = (v: string): boolean => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(v);
-const VALUE_RULES: Record<string, (v: string) => boolean> = {
+export const VALUE_RULES: Record<string, (v: string) => boolean> = {
   "--workers": whole(1, 16), "--timeout-min": whole(1, 600), "--limit": whole(1, 100000),
   "--max-frame-m": (v) => /^[0-9]{1,12}(\.[0-9]{1,12})?$/.test(v) && Number(v) > 0 && Number(v) <= 100000,
   "--shards": (v) => /^[0-9][0-9,\-\/]{0,63}$/.test(v),
@@ -110,7 +110,7 @@ interface ParsedLaunch {
   tail: Map<string, string | true>;
 }
 
-function parseLaunchArgv(argv: string[]): ParsedLaunch | string {
+export function parseLaunchArgv(argv: string[]): ParsedLaunch | string {
   const cut = argv.indexOf("--");
   const driverTokens = cut < 0 ? argv : argv.slice(0, cut);
   const specific = specificFlag(driverTokens);

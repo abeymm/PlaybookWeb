@@ -43,6 +43,7 @@ const run = (over: Partial<RunListItem>): RunListItem => ({
   startedAt: null,
   changedAt: null,
   live: false,
+  workers: null,
   ...over,
 });
 

@@ -85,7 +85,7 @@ const CLASSES = ["RUN", "RUN-degraded", "SKIP-needs-seed"] as const;
 const FLAG = /^[A-Z0-9_]{1,40}$/;
 const SHA = /^[0-9a-f]{64}$/;
 
-function oneObject(stdout: string): Record<string, unknown> | null {
+export function oneObject(stdout: string): Record<string, unknown> | null {
   const lines = stdout.split("\n").filter((l) => l.trim() !== "");
   if (lines.length !== 1) return null;
   try {

@@ -3,7 +3,7 @@
 // PipelineBoard — /local/pipeline: a run board with Stop and Resume. Runs list every 5 s; the board every 2 s while
 // a run is live (else 10 s). Both keep the last good data when a poll fails.
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { EmptyState } from "@/app/admin/_components/states";
 import { fastUntilFor, pickDefaultRun, pollMs, RESUME_FAST_MS } from "@/lib/localflow/pipeline/format";
@@ -11,6 +11,7 @@ import type { BoardResponse, ControlAction, RunsResponse } from "@/lib/localflow
 import CounterStrip from "./CounterStrip";
 import CourseTable from "./CourseTable";
 import CurrentLane from "./CurrentLane";
+import NewRunButton from "./NewRunButton";
 import RunControlBar from "./RunControlBar";
 import RunPicker from "./RunPicker";
 import { type PollError, usePolling } from "./usePolling";
@@ -63,6 +64,12 @@ export default function PipelineBoard() {
   };
 
   const select = (id: string) => router.replace(`/local/pipeline?run=${encodeURIComponent(id)}`);
+  const [startingRun, setStartingRun] = useState<string | null>(null);
+  const created = (id: string) => {
+    setStartingRun(id);
+    runsPoll.refetch();
+    select(id);
+  };
 
   return (
     <div data-fluid className="flex min-w-0 flex-col gap-4 p-6">
@@ -75,9 +82,16 @@ export default function PipelineBoard() {
           hint="The setting LOCAL_PIPELINE_RUNS_ROOT must hold the absolute path of the data folder with the batch run folders. A run appears as soon as its state/run.json exists."
         />
       )}
+      {runs && runs.length === 0 && <div><NewRunButton runs={runs} openRun={null} onCreated={created} /></div>}
       {runs && runs.length > 0 && (
         <>
-          <RunPicker runs={runs} selected={selected} run={board?.run ?? null} onSelect={select} />
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+            <RunPicker runs={runs} selected={selected} run={board?.run ?? null} onSelect={select} />
+            <NewRunButton runs={runs} openRun={selected} onCreated={created} />
+          </div>
+          {startingRun !== null && !runs.some((r) => r.id === startingRun) && (
+            <p className="text-xs text-muted-foreground">The run is starting. It will appear in the run list shortly.</p>
+          )}
           {board && <RunControlBar key={board.run.id} runId={board.run.id} control={board.control} current={board.current} onDone={onControlDone} />}
           {staleError && runs && (
             <p className="text-xs text-muted-foreground">last update failed: {staleError.message}</p>

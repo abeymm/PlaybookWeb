@@ -21,7 +21,7 @@ export type AddOutcome = { ok: true; add: AddResponse } | Refused;
 
 const SEARCH_TIMEOUT_MS = 20_000;
 const ADD_TIMEOUT_MS = 90_000;
-const MAX_BYTES = 1024 * 1024;
+export const MAX_BYTES = 1024 * 1024;
 const refuse = (status: Refused["status"], error: string): Refused => ({ ok: false, status, error, detail: null });
 const NOT_FOUND = refuse(404, "no such run");
 const NO_RECORD = "This run has no record of its start, so the console cannot start it again.";
