@@ -6,6 +6,7 @@ import { attemptLabel, completedBucket, shortKey } from "@/lib/localflow/pipelin
 import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
 import { STATUS_CLASS } from "./CompletedLane";
 import Elapsed from "./Elapsed";
+import RerunButton from "./RerunButton";
 
 function statusLabel(d: CourseDetailResponse): string {
   if (d.lane === "current") return "running";
@@ -43,6 +44,7 @@ export default function CourseHeader({ detail }: { detail: CourseDetailResponse 
         )}
         {detail.attempt !== null && <span>attempt {detail.attempt}</span>}
         {since && <Elapsed startedAt={since} fallback={fallback} ticking={!detail.stalled} />}
+        <RerunButton detail={detail} />
       </div>
       <div className="max-w-full truncate text-[10px] text-muted-foreground" title={detail.key}>{detail.key}</div>
     </div>

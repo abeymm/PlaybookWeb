@@ -88,6 +88,7 @@ export function attemptRows(rows: LedgerRow[], opts: { startedAt: string | null;
     attempt: r.attempt, startedAt: r.started, endedAt: r.ended, seconds: r.seconds, status: safeToken(r.status) ?? OTHER,
     failureClass: r.failureClass === null ? null : (safeToken(r.failureClass) ?? opts.redact(r.failureClass)),
     thisStart: startedAtOrAfter(r.started, opts.startedAt), interrupted: isInterrupted(r.status, r.failureClass),
+    ...(r.rerunFrom === undefined ? {} : { rerunFrom: r.rerunFrom }),
   }));
 }
 
@@ -117,6 +118,8 @@ export interface CourseFacts {
   final: CourseDetailResponse["final"];
   /** Epoch milliseconds. */
   now: number;
+  /** The steps a "run again" may start from when the page may offer it (start from the page is possible); null or absent when not. */
+  rerunStages?: string[] | null;
   /** Hides vendor ids in `failureClass` text that is not a plain token; returns null to withhold (own id unknown). */
   redact: (text: string) => string | null;
 }
@@ -134,12 +137,18 @@ function laneOf(f: CourseFacts, rows: LedgerRow[]): { lane: CourseDetailResponse
   return { lane: board.completed.length > 0 ? "completed" : "unknown", stalled: false };
 }
 
-function stageStrip(f: CourseFacts, attemptStart: string | null): StageCell[] {
+/** Where this attempt's run again started: while it runs (no ledger row yet) the run file's `rerun` when it names the course; else the newest row's. */
+function rerunFromOf(f: CourseFacts, running: boolean, newest: LedgerRow | undefined): string | null {
+  if (running) return f.run?.rerun?.keys.includes(f.key) ? f.run.rerun.from : null;
+  return newest?.rerunFrom ?? null;
+}
+
+function stageStrip(f: CourseFacts, attemptStart: string | null, newest: LedgerRow | undefined): StageCell[] {
   const running = f.marker !== null && f.driverAlive;
   if (f.run === null || (f.timing === null && !running)) return [];
   const cells = stageCells({
     stageOrder: f.run.stageOrder, optionalStages: f.run.optionalStages, stagesArg: f.run.stagesArg, defaultStages: f.run.defaultStages,
-    courseRunFlags: f.run.courseRunFlags, timing: f.timing, attemptStartedAt: attemptStart ?? EPOCH,
+    courseRunFlags: f.run.courseRunFlags, timing: f.timing, attemptStartedAt: attemptStart ?? EPOCH, rerunFrom: rerunFromOf(f, running, newest),
   });
   return running ? cells : cells.map((c) => (c.state === "running" ? { ...c, state: "waiting" } : c));
 }
@@ -158,6 +167,12 @@ export function writtenBeforeAttempt(mtimeMs: number, attemptStart: string | nul
 /** The board's row is the last written; a skip row (attempt 0) has no attempt. */
 const headerAttempt = (last: AttemptRow | undefined): number | null => (last !== undefined && last.attempt >= 1 ? last.attempt : null);
 
+/** "Run again…" is offered for a finished or failed (not cut off) newest result when the run allows a start from the page. */
+function rerunOf(f: CourseFacts, lane: CourseDetailResponse["lane"], newest: AttemptRow | undefined): CourseDetailResponse["rerun"] {
+  const settled = newest !== undefined && (newest.status === "ok" || newest.status === "failed") && !newest.interrupted;
+  return f.rerunStages && f.rerunStages.length > 0 && lane === "completed" && settled ? { stages: f.rerunStages } : null;
+}
+
 /** Assemble the drill-down response from facts already read. The lane rule is the board's (`buildBoard`). */
 export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
   const rows = f.rows.filter((r) => r.key === f.key);
@@ -168,7 +183,7 @@ export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
   return {
     run: { id: f.runId, live: f.live, hasRunFile: f.run !== null, resumable: f.resumable }, key: f.key, name: f.name, state: f.state, lane, stalled,
     attempt: f.marker ? f.marker.attempt : headerAttempt(attempts[0]), runningSince: f.marker?.started ?? null, attempts,
-    stages: stageStrip(f, attemptStart), holes: holeProgress(f.holeFiles, startMs, f.timing?.holes ?? null), qc: f.qc,
-    hasLog: f.hasLog, merge: f.merge, final: f.final, generatedAt: new Date(f.now).toISOString(),
+    stages: stageStrip(f, attemptStart, rows[rows.length - 1]), holes: holeProgress(f.holeFiles, startMs, f.timing?.holes ?? null), qc: f.qc,
+    hasLog: f.hasLog, merge: f.merge, final: f.final, generatedAt: new Date(f.now).toISOString(), rerun: rerunOf(f, lane, attempts[0]),
   };
 }

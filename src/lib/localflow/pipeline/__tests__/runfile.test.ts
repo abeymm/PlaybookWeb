@@ -78,3 +78,12 @@ describe("parseRunFile control, launch and ended blocks", () => {
     for (const e of [{ at: "t" }, { reason: "finished" }, { at: 1, reason: "x" }, "x", null]) expect(parseRunFile({ ...base, ended: e })?.ended).toBeNull();
   });
 });
+
+describe("run.json rerun", () => {
+  it("is read when it has a known step and valid keys; null otherwise", () => {
+    expect(parseRunFile(runFileJson({ rerun: { from: "trees", keys: [K1, "../x", 5, K2] } }))?.rerun).toEqual({ from: "trees", keys: [K1, K2] });
+    for (const bad of [undefined, null, "trees", { from: "bogus", keys: [K1] }, { from: 5, keys: [K1] }, { keys: [K1] }, { from: "x".repeat(10_000), keys: [K1] }]) {
+      expect(parseRunFile(runFileJson({ rerun: bad }))?.rerun).toBeNull();
+    }
+  });
+});

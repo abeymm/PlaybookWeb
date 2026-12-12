@@ -37,6 +37,22 @@ const base: StageCellsInput = {
 };
 const states = (i: StageCellsInput) => stageCells(i).map((c) => `${c.name}:${c.state}`);
 
+describe("stageCells: run again", () => {
+  const rerunBase = { ...base, stagesArg: "seed,generate,osmfill,eval", courseRunFlags: ["--cutout"] };
+  it("steps before the rerun step are kept, from it on today's states", () => {
+    const timing = parseTiming(timingJson(K1, { osmfill: T2 }));
+    expect(states({ ...rerunBase, timing, rerunFrom: "osmfill" })).toEqual(["seed:kept", "generate:kept", "osmfill:done", "cutout:running", "eval:waiting"]);
+  });
+  it("with no timing yet the first step from the rerun step runs", () => {
+    expect(states({ ...rerunBase, rerunFrom: "osmfill" })).toEqual(["seed:kept", "generate:kept", "osmfill:running", "cutout:waiting", "eval:waiting"]);
+  });
+  it("a step that was not asked for stays off, an unknown rerun step changes nothing", () => {
+    expect(states({ ...base, rerunFrom: "eval" })).toEqual(["seed:kept", "generate:kept", "osmfill:kept", "cutout:off", "eval:running"]);
+    expect(states({ ...base, rerunFrom: "bogus" })).toEqual(states(base));
+    expect(states({ ...base, rerunFrom: null })).toEqual(states(base));
+  });
+});
+
 describe("stageCells", () => {
   it("with no timing the first asked-for stage runs, optional off", () => {
     expect(states(base)).toEqual(["seed:running", "generate:waiting", "osmfill:waiting", "cutout:off", "eval:waiting"]);

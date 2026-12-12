@@ -5,7 +5,15 @@ import { K1 } from "./helpers";
 
 const r = (status: CourseStatus, over: Partial<CourseRow> = {}): CourseRow => ({
   key: K1, name: null, state: null, status, detail: null, attempt: null, endedAt: null, seconds: null, position: null,
-  thisStart: true, mayRetry: false, retryOnResume: false, priorAttempts: 0, priorInterrupted: false, worklistClass: null, ...over,
+  thisStart: true, mayRetry: false, retryOnResume: false, priorAttempts: 0, priorInterrupted: false, worklistClass: null, rerunFrom: null, ...over,
+});
+
+describe("courseNotes: run again", () => {
+  it("a row whose newest result was a run again says from which step", () => {
+    expect(courseNotes(r("done", { rerunFrom: "greens" }), true)).toEqual(["run again from greens"]);
+    expect(courseNotes(r("failed", { detail: "timeout", rerunFrom: "qc" }), true)).toContain("run again from qc");
+    expect(courseNotes(r("done"), true)).toEqual([]);
+  });
 });
 
 describe("statusLabel", () => {

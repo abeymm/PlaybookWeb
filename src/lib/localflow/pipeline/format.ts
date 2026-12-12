@@ -11,6 +11,7 @@ import type {
   RunControl,
   RunListItem,
   RunPhase,
+  StageCell,
 } from "./types";
 
 /** "45s", "12m 05s", "1h 03m"; "–" for null. Rounds to whole seconds first. */
@@ -231,11 +232,18 @@ const STAGE_CLASS: Record<string, string> = {
   waiting: "border-border bg-muted text-muted-foreground",
   skipped: "border-amber-500 bg-amber-500/20 text-amber-700 dark:text-amber-300",
   off: "border-border/40 bg-transparent text-muted-foreground/40",
+  kept: "border-emerald-500 text-emerald-700 dark:text-emerald-300",
 };
 
 /** CSS classes for a stage cell; an unknown state looks like "waiting". */
 export function stageClass(state: string): string {
   return STAGE_CLASS[state] ?? STAGE_CLASS.waiting;
+}
+
+/** The hover and screen reader text of a stage chip: "name: state" and the time; a kept step says where its result is from. */
+export function stageTitle(s: StageCell): string {
+  if (s.state === "kept") return `${s.name}: kept from an earlier attempt`;
+  return `${s.name}: ${s.state}${s.seconds === null ? "" : `, ${formatDuration(s.seconds)}`}`;
 }
 
 /** The facts line(s) under a hole map: styled counts, unstyled classes, centerline source, lowest confidence. */

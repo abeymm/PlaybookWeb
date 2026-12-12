@@ -25,7 +25,7 @@ function CourseRow({ c }: { c: PlanCourse }) {
   );
 }
 
-function ErrorBox({ failure }: { failure: ControlFailure }) {
+export function ErrorBox({ failure }: { failure: ControlFailure }) {
   return (
     <div role="alert" className="min-w-0 break-words rounded border border-red-400 bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">
       <div>{failure.error}</div>

@@ -25,12 +25,13 @@ export interface RunsResponse {
   runs: RunListItem[];
 }
 
-export type StageState = "done" | "running" | "waiting" | "skipped" | "off";
+export type StageState = "done" | "running" | "waiting" | "skipped" | "off" | "kept";
 
 export interface StageCell {
   name: string;
   /** done: finished in this attempt. running: the first asked-for stage not yet finished. waiting: asked for, later.
-   *  skipped: the pipeline recorded a skip. off: an optional stage that was not asked for. */
+   *  skipped: the pipeline recorded a skip. off: an optional stage that was not asked for.
+   *  kept: a run again started at a later step, so this step's result is from an earlier attempt. */
   state: StageState;
   seconds: number | null;
 }
@@ -97,6 +98,8 @@ export interface CompletedItem {
   /** Cut off by a stop: status "failed" with failure class "interrupted". Not an error of the course. The page
    *  shows "Paused" or "Stopped" (see RunControl.resumable) in place of "failed"; `status` keeps the raw value. */
   interrupted: boolean;
+  /** The newest ledger row was a "run again" from this step (absent otherwise). */
+  rerunFrom?: string;
 }
 
 export interface BoardCounts {
@@ -186,7 +189,7 @@ export interface RunControl {
 
 /** pause: finish the running courses, start no new one, then exit. stop: start no new one, cut the running
  *  courses off after the grace time. resume: start the run again from its recorded start. */
-export type ControlAction = "stop" | "pause" | "resume" | "plan" | "start";
+export type ControlAction = "stop" | "pause" | "resume" | "plan" | "start" | "rerunPlan" | "rerun";
 
 /** Body of POST /local/api/pipeline/control. */
 export interface ControlRequest {
@@ -196,6 +199,12 @@ export interface ControlRequest {
   sha?: string;
   /** Required for "start" (the `startedAt` of the plan: the recorded start it was built from); rejected for any other action. */
   startedAt?: string;
+  /** Required for "rerunPlan" and "rerun": one to ten different course keys, each of this run. */
+  keys?: string[];
+  /** Required for "rerunPlan" and "rerun": the step to start again from (one of CourseDetailResponse.rerun.stages). */
+  from?: string;
+  /** Required for "rerun" (instead of sha and startedAt): the `token` of the "rerunPlan" answer for these keys and this step. */
+  token?: string;
 }
 
 /** One course of a plan preview. No vendor id. */
@@ -207,6 +216,8 @@ export interface PlanCourse {
   place: string | null;
   /** new: no earlier try; failed: its last try failed; cut-off: a stop interrupted it. */
   last: "new" | "failed" | "cut-off";
+  /** A pending "run again" of this course starts from this step (only when the driver said so). */
+  rerunFrom?: string | null;
 }
 
 /** Answer of action "plan": what a start would run now. `sha` is what "start" must send back. */
@@ -224,6 +235,12 @@ export interface PlanResponse {
   /** The first 200 courses in run order. */
   shown: PlanCourse[];
   counts: { fresh: number; failedBefore: number; cutOff: number };
+  /** Courses with a "run again" still waiting (only when the driver said so). */
+  pendingRerun?: number;
+  /** Answer of "rerunPlan": the step it starts from and the steps that will run (known step names only). */
+  rerun?: { from: string; stages: string[] };
+  /** Answer of "rerunPlan": what "rerun" must send back (covers the list hash, the recorded start, the keys and the step). */
+  token?: string;
 }
 
 export interface ControlResponse {
@@ -316,6 +333,8 @@ export interface CourseRow {
   priorInterrupted: boolean;
   /** The work list's `class` column, only for notInThisStart rows. */
   worklistClass: string | null;
+  /** The newest ledger row was a "run again" from this step; else null. */
+  rerunFrom: string | null;
 }
 
 export interface BoardResponse {
@@ -432,6 +451,8 @@ export interface AttemptRow {
   thisStart: boolean;
   /** Cut off by a stop (status "failed", failure class "interrupted"). */
   interrupted: boolean;
+  /** A "run again" attempt: the step it started from (absent otherwise). */
+  rerunFrom?: string;
 }
 
 export interface QcFindingRow {
@@ -481,6 +502,8 @@ export interface CourseDetailResponse {
   /** The final course file's time, counts and cleanup record; null when there is no readable final file. */
   final: { writtenAt: string; stale: boolean; counts: Record<string, number>; unowned: number; cleanup: FinalCleanup | null } | null;
   generatedAt: string;
+  /** "Run again…" may be offered for this course: the steps it can start from; null when it may not (additive). */
+  rerun?: { stages: string[] } | null;
 }
 
 export interface ApiError {

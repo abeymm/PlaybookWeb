@@ -33,6 +33,7 @@ import {
   pollMs,
   shortKey,
   stageClass,
+  stageTitle,
 } from "../format";
 
 const run = (over: Partial<RunListItem>): RunListItem => ({
@@ -189,6 +190,18 @@ describe("stageClass", () => {
   });
   it("gives an unknown state a neutral class", () => {
     expect(stageClass("mystery")).toBe(stageClass("waiting"));
+  });
+});
+
+describe("kept stage", () => {
+  it("has its own class, the hole grid's kept look", () => {
+    expect(stageClass("kept")).toContain("border-emerald-500 text-emerald-700");
+    expect(stageClass("kept")).not.toBe(stageClass("waiting"));
+  });
+  it("its title says kept from an earlier attempt; others keep state and time", () => {
+    expect(stageTitle({ name: "seed", state: "kept", seconds: null })).toBe("seed: kept from an earlier attempt");
+    expect(stageTitle({ name: "seed", state: "waiting", seconds: null })).toBe("seed: waiting");
+    expect(stageTitle({ name: "qc", state: "done", seconds: 65 })).toMatch(/^qc: done, /);
   });
 });
 

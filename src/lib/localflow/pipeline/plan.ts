@@ -2,7 +2,7 @@
 // No fs, no process. The answer carries no vendor id (the plan line has none, and only these fields are kept).
 
 import { isValidCourseKey } from "@/lib/localflow/config";
-import type { CheckedPaths, ResumeSpec } from "./control";
+import { STAGES, type CheckedPaths, type ResumeSpec } from "./control";
 import { isInterrupted } from "./lanes";
 import type { LedgerRow } from "./ledger";
 import type { LaunchRecord } from "./runfile";
@@ -18,6 +18,8 @@ export interface PlanEntry {
   course: string | null;
   city: string | null;
   state: string | null;
+  /** Present only when the plan line carries it: the step a waiting "run again" of this course starts from, else null. */
+  rerunFrom?: string | null;
 }
 
 export interface PlanLine {
@@ -28,6 +30,9 @@ export interface PlanLine {
   skipped: number;
   beyondLimit: number;
   toRun: PlanEntry[];
+  /** Present only when the plan line carries them (known step names only). */
+  pendingRerun?: number;
+  rerun?: { from: string; stages: string[] };
 }
 
 /** The plan command: the checked python directly (no caffeinate), `--plan` among the driver flags (before any `--` tail). */
@@ -53,7 +58,20 @@ function parseEntry(v: unknown): PlanEntry | null {
   if (!isObj(v) || typeof v.key !== "string" || !isValidCourseKey(v.key)) return null;
   const [club, course, city, state] = [v.club, v.course, v.city, v.state].map(cleanName);
   if ([club, course, city, state].includes(undefined)) return null;
-  return { key: v.key, club: club as string | null, course: course as string | null, city: city as string | null, state: state as string | null };
+  const entry: PlanEntry = { key: v.key, club: club as string | null, course: course as string | null, city: city as string | null, state: state as string | null };
+  if (Object.hasOwn(v, "rerunFrom")) entry.rerunFrom = knownStage(v.rerunFrom);
+  return entry;
+}
+
+/** A step name the console knows, else null: anything else the driver prints is dropped. */
+const knownStage = (v: unknown): string | null => (typeof v === "string" && STAGES.has(v) ? v : null);
+
+/** The `rerun` object of a plan line: kept only with a known `from`; unknown step names are dropped. */
+function parseRerun(v: unknown): PlanLine["rerun"] {
+  const from = isObj(v) ? knownStage(v.from) : null;
+  if (!isObj(v) || from === null || !Array.isArray(v.stages)) return undefined;
+  const stages = [...new Set(v.stages.flatMap((s) => { const n = knownStage(s); return n === null ? [] : [n]; }))];
+  return { from, stages };
 }
 
 /** The plan from the driver's stdout; null for anything but exactly one valid line. */
@@ -72,7 +90,11 @@ export function parsePlanLine(stdout: string): PlanLine | null {
   if (!Array.isArray(toRun) || toRun.length > MAX_PLAN_COURSES) return null;
   const entries = toRun.map(parseEntry);
   if (entries.some((e) => e === null)) return null;
-  return { sha: v.worklistSha256, rows, inScope, done, skipped, beyondLimit, toRun: entries as PlanEntry[] };
+  const line: PlanLine = { sha: v.worklistSha256, rows, inScope, done, skipped, beyondLimit, toRun: entries as PlanEntry[] };
+  if (count(v.pendingRerun)) line.pendingRerun = v.pendingRerun;
+  const rerun = parseRerun(v.rerun);
+  if (rerun !== undefined) line.rerun = rerun;
+  return line;
 }
 
 export const joined =(a: string | null, b: string | null, sep: string): string | null => (a !== null && b !== null ? `${a}${sep}${b}` : (a ?? b));
@@ -91,10 +113,12 @@ export function toPlanResponse(run: string, startedAt: string, p: PlanLine, rows
   const counts = { fresh: 0, failedBefore: 0, cutOff: 0 };
   const all = p.toRun.map((e): PlanCourse => ({
     key: e.key, name: joined(e.club, e.course, " · "), place: joined(e.city, e.state, ", "), last: lastOf(e.key, last, markerKeys),
+    ...(e.rerunFrom === undefined ? {} : { rerunFrom: e.rerunFrom }),
   }));
   for (const c of all) counts[c.last === "new" ? "fresh" : c.last === "failed" ? "failedBefore" : "cutOff"]++;
   return {
     run, sha: p.sha, startedAt, rows: p.rows, inScope: p.inScope, done: p.done, skipped: p.skipped, beyondLimit: p.beyondLimit,
     toRun: all.length, shown: all.slice(0, SHOWN_COURSES), counts,
+    ...(p.pendingRerun === undefined ? {} : { pendingRerun: p.pendingRerun }), ...(p.rerun === undefined ? {} : { rerun: p.rerun }),
   };
 }

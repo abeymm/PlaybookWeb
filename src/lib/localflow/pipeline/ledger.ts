@@ -2,6 +2,7 @@
 // A row carries no vendor id. The ids come back separately in `vendorIds`, which is SERVER-ONLY.
 
 import { isValidCourseKey } from "@/lib/localflow/config";
+import { safeToken } from "./redact";
 
 export interface LedgerRow {
   key: string;
@@ -13,6 +14,8 @@ export interface LedgerRow {
   /** As written ("ok", "failed", "skipped", or anything else). */
   status: string;
   failureClass: string | null;
+  /** A "run again" row: the step it started from (a plain token). Absent for any other row. */
+  rerunFrom?: string;
 }
 
 export interface ParsedLedger {
@@ -42,6 +45,8 @@ function parseLine(line: string): { row: LedgerRow; vendorId: string | null } | 
     attempt: attempt !== null && Number.isInteger(attempt) && attempt >= 0 ? attempt : 0,
     started: str(o.started), ended: str(o.ended), seconds: num(o.seconds), failureClass: str(o.failureClass),
   };
+  const rerunFrom = safeToken(o.rerunFrom);
+  if (rerunFrom !== null) row.rerunFrom = rerunFrom;
   return { row, vendorId: str(o.golfapiId) };
 }
 

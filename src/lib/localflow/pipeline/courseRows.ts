@@ -8,7 +8,7 @@ import { safeToken } from "./redact";
 import type { CourseRow, CourseStatus } from "./types";
 import type { WorklistEntry } from "./worklist";
 
-const BLANK = { detail: null, attempt: null, endedAt: null, seconds: null, position: null, mayRetry: false, retryOnResume: false, priorAttempts: 0, priorInterrupted: false, worklistClass: null } as const;
+const BLANK = { detail: null, attempt: null, endedAt: null, seconds: null, position: null, mayRetry: false, retryOnResume: false, priorAttempts: 0, priorInterrupted: false, worklistClass: null, rerunFrom: null } as const;
 
 function completedStatus(status: string, interrupted: boolean): CourseStatus {
   if (status === "ok") return "done";
@@ -34,7 +34,7 @@ export function buildCourseRows(
     const status = completedStatus(c.status, c.interrupted);
     return {
       ...BLANK, key: c.key, name: c.name, state: c.state, status, attempt: c.attempt, endedAt: c.endedAt, seconds: c.seconds, thisStart: c.thisStart,
-      mayRetry: c.mayRetry, retryOnResume: c.retryOnResume,
+      mayRetry: c.mayRetry, retryOnResume: c.retryOnResume, rerunFrom: c.rerunFrom ?? null,
       detail: status === "failed" || status === "skipped" ? c.failureClass : status === "other" ? c.status : null,
     };
   });

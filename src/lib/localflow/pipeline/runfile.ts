@@ -2,6 +2,7 @@
 // A wrong shape gives null; unknown extra fields are ignored.
 
 import { isValidCourseKey } from "@/lib/localflow/config";
+import { STAGES } from "./control";
 
 export interface RunFile {
   startedAt: string;
@@ -24,6 +25,8 @@ export interface RunFile {
   launch: LaunchRecord | null;
   /** The driver's recorded normal end; null while alive, after a crash, or for older driver code. */
   ended: { at: string; reason: string } | null;
+  /** The start's run again (`rerun`): the step and the courses; null when absent or of a wrong shape. */
+  rerun: { from: string; keys: string[] } | null;
 }
 
 export interface LaunchRecord {
@@ -75,6 +78,11 @@ function parseEnded(v: unknown): RunFile["ended"] {
   return isObj(v) && typeof v.at === "string" && typeof v.reason === "string" ? { at: v.at, reason: v.reason } : null;
 }
 
+function parseRerun(v: unknown): RunFile["rerun"] {
+  if (!isObj(v) || typeof v.from !== "string" || !STAGES.has(v.from)) return null;
+  return { from: v.from, keys: keys(v.keys) };
+}
+
 function parseControlVersion(v: unknown): number {
   const n = isObj(v) ? v.version : null;
   return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : 0;
@@ -88,7 +96,7 @@ export function parseRunFile(value: unknown): RunFile | null {
     worklist: parseWorklistRef(value.worklist), workers: num(value.workers), stagesArg: str(value.stagesArg),
     courseRunFlags: strs(value.courseRunFlags), stageOrder: strs(value.stageOrder), optionalStages: strs(value.optionalStages),
     defaultStages: strs(value.defaultStages), toRun: keys(value.toRun), skipped: parseSkipped(value.skipped),
-    controlVersion: parseControlVersion(value.control), launch: parseLaunch(value.launch), ended: parseEnded(value.ended),
+    controlVersion: parseControlVersion(value.control), launch: parseLaunch(value.launch), ended: parseEnded(value.ended), rerun: parseRerun(value.rerun),
   };
 }
 

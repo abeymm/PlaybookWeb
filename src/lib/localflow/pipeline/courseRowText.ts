@@ -68,6 +68,7 @@ export function courseNotes(row: CourseRow, resumable: boolean): string[] {
       break;
     default:
   }
+  if (row.rerunFrom) notes.push(`run again from ${row.rerunFrom}`);
   if (row.thisStart === false && row.status !== "notInThisStart") notes.push("from an earlier start");
   return notes;
 }

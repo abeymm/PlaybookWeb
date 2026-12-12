@@ -1,7 +1,9 @@
 // control.ts — pure rules for Stop and Resume. No fs, no process: the server injects the facts it read.
 // Sentences name a setting and never carry a value, a path or an id.
 
+import crypto from "node:crypto";
 import path from "node:path";
+import { isValidCourseKey } from "@/lib/localflow/config";
 import type { LaunchRecord, RunFile } from "./runfile";
 import type { PendingItem, CompletedItem, CurrentCard, RunControl } from "./types";
 
@@ -83,7 +85,7 @@ function specificFlag(tokens: string[]): string | null {
 }
 
 const BAD_VALUE = (f: string): string => `The recorded start command has a value the console does not allow (${f}). Resume it from the terminal.`;
-const STAGES = new Set(["seed", "generate", "osmfill", "greens", "tees", "elevation", "sidecar", "trees", "cutout", "eval", "compat", "qc", "reviewpack"]);
+export const STAGES = new Set(["seed", "generate", "osmfill", "greens", "tees", "elevation", "sidecar", "trees", "cutout", "eval", "compat", "qc", "reviewpack"]);
 const whole = (min: number, max: number) => (v: string): boolean => /^[1-9][0-9]{0,9}$/.test(v) && Number(v) >= min && Number(v) <= max;
 const COLUMN = (v: string): boolean => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(v);
 const VALUE_RULES: Record<string, (v: string) => boolean> = {
@@ -192,9 +194,11 @@ function checkSecrets(l: LaunchRecord, f: ControlFacts): string | null {
   return null;
 }
 
+/** `--only-keys` and `--rerun-from`, either form: a start that carries them is a "run again", never a normal start. */
+const isRerunFlag = (t: string): boolean => ["--only-keys", "--rerun-from"].some((f) => t === f || t.startsWith(`${f}=`));
 const NOT_NORMAL_START = "The recorded start of this run is not a normal start. Start it once from the terminal.";
 const WL_CHANGED = "The work list changed since this run started (--worklist).";
-const WL_CHANGED_AFTER_PREVIEW = "The work list changed after the preview. Open the preview again.";
+export const WL_CHANGED_AFTER_PREVIEW = "The work list changed after the preview. Open the preview again.";
 
 /** The work list must exist and be readable in size; `want` (when given) is the hash it must have, else `want.changed` is the sentence. */
 function checkHash(wl: string, f: ControlFacts, want?: { sha: string | null; changed: string }): string | null {
@@ -217,7 +221,7 @@ function launchBlocker(run: RunFile, facts: ControlFacts, want?: { sha: string |
     return "This run was started by older driver code that did not record its start command. Start it again from the terminal with the same folder name.";
   }
   if (l.argv.includes("<redacted>")) return "The recorded start command holds a hidden value, so the console cannot rebuild it. Start it again from the terminal.";
-  if (l.argv.some((t) => t === "--plan" || t.startsWith("--plan="))) return NOT_NORMAL_START;
+  if (l.argv.some((t) => t === "--plan" || t.startsWith("--plan=") || isRerunFlag(t))) return NOT_NORMAL_START;
   const early = checkAbsolute(l);
   if (early) return early;
   const parsed = parseLaunchArgv(l.argv);
@@ -258,6 +262,51 @@ const OWN_COLUMN_FLAGS = ["--id-col", "--key-col", "--class-col", "--shard-col"]
 export function usesOwnColumns(l: LaunchRecord): boolean {
   const parsed = parseLaunchArgv(l.argv);
   return typeof parsed !== "string" && OWN_COLUMN_FLAGS.some((f) => parsed.driver.has(f));
+}
+
+// ---- run again ---------------------------------------------------------------------------------
+
+/** The steps a "run again" may start from (never seed or prefetch). The driver has the last word. */
+export const RERUN_START_STAGES: readonly string[] = ["generate", "osmfill", "greens", "tees", "elevation", "sidecar", "trees", "cutout", "eval", "compat", "qc", "reviewpack"];
+export const MAX_RERUN_KEYS = 10;
+
+/** The steps a "run again" of this run may start from: the run's recorded step list (its `--stages` value, else the run file's
+ *  defaults, plus cutout when the recorded launch has `--cutout`) kept to RERUN_START_STAGES, in the run's step order. */
+export function rerunStagesFor(run: RunFile): string[] {
+  const l = run.launch;
+  const parsed = l === null ? null : parseLaunchArgv(l.argv);
+  if (parsed === null || typeof parsed === "string") return [];
+  const arg = parsed.driver.get("--stages");
+  const named = typeof arg === "string" ? arg.split(",") : run.defaultStages;
+  const asked = new Set(parsed.driver.has("--cutout") ? [...named, "cutout"] : named);
+  const order = run.stageOrder.length > 0 ? run.stageOrder : [...RERUN_START_STAGES];
+  return order.filter((s, i) => asked.has(s) && RERUN_START_STAGES.includes(s) && order.indexOf(s) === i);
+}
+
+export const BAD_RERUN_KEYS = "Choose between 1 and 10 different courses.";
+export const BAD_RERUN_FROM = "This step cannot be run again for this run.";
+
+/** The sentence for a "run again" request that breaks a rule (keys one to ten, each valid and different; `from` in the run's steps); null when it is fine. */
+export function rerunInputBlocker(run: RunFile, keys: unknown, from: unknown): string | null {
+  if (!Array.isArray(keys) || keys.length < 1 || keys.length > MAX_RERUN_KEYS) return BAD_RERUN_KEYS;
+  if (!keys.every((k) => typeof k === "string" && isValidCourseKey(k)) || new Set(keys).size !== keys.length) return BAD_RERUN_KEYS;
+  return typeof from === "string" && rerunStagesFor(run).includes(from) ? null : BAD_RERUN_FROM;
+}
+
+/** What a run-again check confirms: SHA-256 hex over the fresh work list hash, the run's `startedAt`, the keys sorted and the step. */
+export function rerunToken(sha: string, startedAt: string, keys: string[], from: string): string {
+  return crypto.createHash("sha256").update(JSON.stringify([sha, startedAt, [...keys].sort(), from])).digest("hex");
+}
+
+/** The run-again command: the recorded argv with the two flags (and `--plan` for a preview) put before the `--` separator, so they stay driver flags.
+ *  A preview runs the checked python directly; a start goes through caffeinate like Resume. Inputs must have passed rerunInputBlocker. */
+export function buildRerunSpec(l: LaunchRecord, checked: CheckedPaths, keys: string[], from: string, plan: boolean): ResumeSpec {
+  const cut = l.argv.indexOf("--");
+  const flags = [...(plan ? ["--plan"] : []), "--only-keys", keys.join(","), "--rerun-from", from];
+  const argv = cut < 0 ? [...l.argv, ...flags] : [...l.argv.slice(0, cut), ...flags, ...l.argv.slice(cut)];
+  return plan
+    ? { command: checked.python, args: ["-B", "-u", checked.script, ...argv], cwd: checked.cwd }
+    : { command: "/usr/bin/caffeinate", args: ["-i", checked.python, "-u", checked.script, ...argv], cwd: checked.cwd };
 }
 
 // ---- the command and its environment -----------------------------------------------------------

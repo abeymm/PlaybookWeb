@@ -85,6 +85,7 @@ function completedFromRow(row: LedgerRow, input: BoardInput, inToRun: boolean): 
     endedAt: row.ended, seconds: row.seconds, thisStart,
     mayRetry: failed && input.driverAlive && inToRun && thisStart,
     retryOnResume: failed && !input.driverAlive, interrupted: isInterrupted(row.status, row.failureClass),
+    ...(row.rerunFrom === undefined ? {} : { rerunFrom: row.rerunFrom }),
   };
 }
 

@@ -288,3 +288,27 @@ describe("interrupted attempts and resumable", () => {
     expect(buildCourseDetail(facts()).run.resumable).toBe(true);
   });
 });
+
+describe("buildCourseDetail: stage strip of a run again", () => {
+  const order = { stageOrder: ["seed", "generate", "osmfill", "trees", "eval"], stagesArg: "seed,generate,osmfill,trees,eval" };
+  const cells = (f: Partial<CourseFacts>) => buildCourseDetail(facts(f)).stages.map((c) => `${c.name}:${c.state}`);
+  const timing = parseTiming(timingJson(K1, { trees: T2 }));
+  it("a finished attempt whose ledger row has rerunFrom shows earlier steps as kept", () => {
+    const r = run(order);
+    expect(cells({ run: r, driverAlive: false, live: false, timing, rows: [row({ rerunFrom: "trees" })] })).toEqual(["seed:kept", "generate:kept", "osmfill:kept", "trees:done", "eval:waiting"]);
+  });
+  it("a running attempt has no row yet: the run file's rerun applies to a course it names", () => {
+    const r = run({ ...order, rerun: { from: "trees", keys: [K1] } });
+    expect(cells({ run: r, marker: marker(), timing: null })).toEqual(["seed:kept", "generate:kept", "osmfill:kept", "trees:running", "eval:waiting"]);
+    const other = run({ ...order, rerun: { from: "trees", keys: [K2] } });
+    expect(cells({ run: other, marker: marker(), timing: null })[0]).toBe("seed:running");
+  });
+  it("a plain attempt is unchanged", () => {
+    expect(cells({ run: run(order), driverAlive: false, live: false, timing, rows: [row()] })[0]).toBe("seed:waiting");
+  });
+  it("the attempts list carries rerunFrom only for such a row", () => {
+    const a = buildCourseDetail(facts({ rows: [row({ attempt: 1 }), row({ attempt: 2, rerunFrom: "trees" })] })).attempts;
+    expect(a[0].rerunFrom).toBe("trees");
+    expect(Object.keys(a[1])).not.toContain("rerunFrom");
+  });
+});

@@ -17,6 +17,7 @@ export function planSummary(p: PlanResponse): string[] {
   const { fresh, failedBefore, cutOff } = p.counts;
   const lines = [`Work list: ${p.rows} courses.`, `Already done: ${p.done}.`];
   lines.push(p.toRun > 0 ? `To run now: ${p.toRun} (new ${fresh}, failed before ${failedBefore}, cut off ${cutOff})` : `To run now: 0`);
+  if ((p.pendingRerun ?? 0) > 0) lines.push(`Run again pending: ${p.pendingRerun}`);
   if (p.skipped > 0) lines.push(`Skipped (cannot run): ${p.skipped}`);
   if (p.beyondLimit > 0) lines.push(`Held back by the run's limit: ${p.beyondLimit}`);
   if (p.rows - p.inScope > 0) lines.push(`Outside the run's shard filter: ${p.rows - p.inScope}`);

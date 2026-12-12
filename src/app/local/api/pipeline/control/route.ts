@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { planRun, requestPause, requestStop, resumeRun, startRun, type ControlOutcome } from "@/lib/localflow/pipeline/controlServer";
+import { isValidCourseKey } from "@/lib/localflow/config";
+import { planRun, requestPause, requestStop, rerunPlan, rerunStart, resumeRun, startRun, type ControlOutcome } from "@/lib/localflow/pipeline/controlServer";
 import { isValidRunId } from "@/lib/localflow/pipeline/paths";
 import { listRuns } from "@/lib/localflow/pipeline/server";
 import type { ControlAction, ControlError, ControlResponse } from "@/lib/localflow/pipeline/types";
@@ -10,12 +11,30 @@ import { runsRootOr503 } from "../_root";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const ACTIONS = new Set(["stop", "pause", "resume", "plan", "start"]);
+const ACTIONS = new Set(["stop", "pause", "resume", "plan", "start", "rerunPlan", "rerun"]);
+const STEP = /^[a-z]{1,20}$/;
+const MAX_KEYS = 10;
+const MAX_KEY_CHARS = 64;
 const SHA = /^[0-9a-f]{64}$/;
 const STARTED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 
-/** The fields the route reads from the body (`sha` only with "start", and then required); null for anything else. Other fields are never looked at. */
-async function readBody(req: Request): Promise<{ run: string; action: ControlAction; sha?: string; startedAt?: string } | null> {
+type Body = { run: string; action: ControlAction; sha?: string; startedAt?: string; keys?: string[]; from?: string; token?: string };
+
+/** The "run again" actions take exactly these fields and no others; null for any other shape. */
+function readRerun(v: Record<string, unknown>, run: string, action: "rerunPlan" | "rerun"): Body | null {
+  const wanted = action === "rerun" ? ["action", "from", "keys", "run", "token"] : ["action", "from", "keys", "run"];
+  if (Object.keys(v).sort().join() !== wanted.join()) return null;
+  const { keys, from, token } = v;
+  const goodKeys = Array.isArray(keys) && keys.length >= 1 && keys.length <= MAX_KEYS
+    && keys.every((k) => typeof k === "string" && k.length <= MAX_KEY_CHARS && isValidCourseKey(k));
+  if (!goodKeys || typeof from !== "string" || !STEP.test(from)) return null;
+  if (action === "rerunPlan") return { run, action, keys: keys as string[], from };
+  return typeof token === "string" && SHA.test(token) ? { run, action, keys: keys as string[], from, token } : null;
+}
+
+/** The fields the route reads from the body (`sha` only with "start", and then required); null for anything else. Other fields are never looked at,
+ *  except for the "run again" actions, which refuse any field beyond their own. */
+async function readBody(req: Request): Promise<Body | null> {
   const text = await readCapped(req);
   if (text === null) return null;
   let v: unknown;
@@ -27,6 +46,7 @@ async function readBody(req: Request): Promise<{ run: string; action: ControlAct
   if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
   const { run, action, sha, startedAt } = v as Record<string, unknown>;
   if (!isValidRunId(run) || typeof action !== "string" || !ACTIONS.has(action)) return null;
+  if (action === "rerunPlan" || action === "rerun") return readRerun(v as Record<string, unknown>, run, action);
   if (action !== "start") return Object.hasOwn(v, "sha") || Object.hasOwn(v, "startedAt") ? null : { run, action: action as ControlAction };
   const goodAt = typeof startedAt === "string" && startedAt.length <= 40 && STARTED_AT.test(startedAt);
   return typeof sha === "string" && SHA.test(sha) && goodAt ? { run, action, sha, startedAt } : null;
@@ -37,7 +57,7 @@ function answer(action: ControlAction, out: ControlOutcome): NextResponse {
   return NextResponse.json({ error: out.error, detail: out.detail } satisfies ControlError, { status: out.status });
 }
 
-/** POST /local/api/pipeline/control {run, action: "stop" | "pause" | "resume" | "plan" | "start", sha + startedAt (start only, both required)} → 200 ControlResponse (plan: PlanResponse); 400 bad body, 413 body over 1 KB, 404 run not listed, 409 refused, 500 start failed. */
+/** POST /local/api/pipeline/control {run, action: "stop" | "pause" | "resume" | "plan" | "start" | "rerunPlan" | "rerun", sha + startedAt (start only, both required), keys + from (rerunPlan and rerun) + token (rerun only; exactly these fields)} → 200 ControlResponse (plan: PlanResponse); 400 bad body, 413 body over 1 KB, 404 run not listed, 409 refused, 500 start failed. */
 export async function POST(req: Request) {
   const blocked = writeGate(req);
   if (blocked) return blocked;
@@ -53,6 +73,11 @@ export async function POST(req: Request) {
     const plan = planRun(r.root, body.run);
     return plan.ok ? NextResponse.json(plan.plan) : answer("plan", plan);
   }
+  if (body.action === "rerunPlan") {
+    const plan = rerunPlan(r.root, body.run, body.keys as string[], body.from as string);
+    return plan.ok ? NextResponse.json(plan.plan) : answer("rerunPlan", plan);
+  }
+  if (body.action === "rerun") return answer("rerun", await rerunStart(r.root, body.run, body.keys as string[], body.from as string, body.token as string));
   if (body.action === "start") return answer("start", await startRun(r.root, body.run, body.sha as string, body.startedAt as string));
   const out = body.action === "stop" ? requestStop(r.root, body.run) : body.action === "pause" ? requestPause(r.root, body.run) : await resumeRun(r.root, body.run);
   return answer(body.action, out);

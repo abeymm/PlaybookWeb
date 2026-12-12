@@ -22,6 +22,7 @@ export default function AttemptsTable({ attempts }: { attempts: AttemptRow[] }) 
                 <tr key={`${a.attempt}-${i}`}>
                   <td className="px-2 py-1 tabular-nums">
                     {a.attempt}
+                    {a.rerunFrom && <span className="ml-1 text-[10px] text-muted-foreground">run again from {a.rerunFrom}</span>}
                     {!a.thisStart && <span className="ml-1 text-[10px] text-muted-foreground" title="from an earlier start">earlier start</span>}
                   </td>
                   <td className="px-2 py-1">{localTime(a.startedAt)}</td>

@@ -45,6 +45,8 @@ export interface StageCellsInput {
   courseRunFlags: string[];
   timing: Timing | null;
   attemptStartedAt: string;
+  /** A run again of this attempt started at this step: the steps before it keep their results (shown "kept"). */
+  rerunFrom?: string | null;
 }
 
 function askedFor(i: StageCellsInput): Set<string> {
@@ -69,7 +71,9 @@ export function stageCells(i: StageCellsInput): StageCell[] {
   const startMs = Date.parse(i.attemptStartedAt);
   const skipped = new Set(i.timing?.skipped ?? []);
   let runningTaken = false;
-  return i.stageOrder.map((name): StageCell => {
+  const cut = i.rerunFrom ? i.stageOrder.indexOf(i.rerunFrom) : -1;
+  return i.stageOrder.map((name, at): StageCell => {
+    if (at < cut && asked.has(name)) return { name, state: "kept", seconds: null };
     const t = i.timing?.stages[name];
     if (t && doneThisAttempt(t.ranAt, startMs)) return { name, state: "done", seconds: t.seconds };
     if (skipped.has(name)) return { name, state: "skipped", seconds: null };

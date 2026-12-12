@@ -23,6 +23,7 @@ import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
 import { holeProgress } from "./holes";
+import { rerunStagesFor } from "./control";
 import { blockerFor, controlFor, earlierProcessAlive, lockHeldBy, resetControlCaches, type ControlDeps } from "./controlFacts";
 import type { BoardResponse, BoardRun, CourseDetailResponse, FinalResponse, HoleResponse, LogResponse, MergedResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
@@ -264,7 +265,7 @@ function makeFacts(root: string, id: string, run: RunFile | null, markers: Marke
     if (timing?.name) nameCache.set(`${root}\0${id}\0${key}`, { name: timing.name });
     const stages = run === null ? [] : stageCells({
       stageOrder: run.stageOrder, optionalStages: run.optionalStages, stagesArg: run.stagesArg, defaultStages: run.defaultStages,
-      courseRunFlags: run.courseRunFlags, timing, attemptStartedAt: m.started,
+      courseRunFlags: run.courseRunFlags, timing, attemptStartedAt: m.started, rerunFrom: run.rerun?.keys.includes(key) ? run.rerun.from : null,
     });
     return { name: timing?.name ?? fallback.get(key) ?? null, state, stages, holes: holeProgress(listHoles(root, id, key), Date.parse(m.started), timing?.holes ?? null) };
   };
@@ -294,6 +295,11 @@ const knownIds = (ledger: ParsedLedger, wl: Map<string, WorklistEntry>): string[
 
 export function readRun(root: string, id: string): RunFile | null {
   return parseRunFile(readJsonFile(runFilePath(root, id)));
+}
+
+/** Course keys the board knows for a run: a ledger row or a work list row. Keys only; no vendor id. */
+export function boardKeysFor(root: string, id: string): Set<string> {
+  return new Set([...readLedger(ledgerPath(root, id)).rows.map((r) => r.key), ...loadWorklist(root, readRun(root, id)).map.keys()]);
 }
 
 /** Every vendor id known for a run (ledger and work list), to hide in text. In memory only. */
@@ -489,6 +495,11 @@ function ownIdKnown(key: string, ledger: ParsedLedger, wl: Map<string, WorklistE
   return own !== null && own.length >= 4;
 }
 
+/** "Run again…" is offered only where a start from the page is: the same facts as the board's `startBlocked` (not live, no earlier process, lock free, start blocker null). */
+function rerunOffered(root: string, id: string, run: RunFile, markers: Marker[], opts: ServerOpts | undefined, c: Ctx): boolean {
+  return !earlierProcessAlive(markers, opts ?? {}) && !lockHeldBy(root, id, c) && blockerFor(root, id, run, opts ?? {}, c.env, c.now(), false, "start") === null;
+}
+
 /** The drill-down of one course of a listed run. 404 for an unlisted run, and 404 "course not found" without any record of the key. */
 export function loadCourseDetail(root: string, id: string, key: string, opts?: ServerOpts): { ok: true; course: CourseDetailResponse } | Failure {
   const c = ctxOf(opts);
@@ -517,6 +528,7 @@ export function loadCourseDetail(root: string, id: string, key: string, opts?: S
     merge: merged === null ? null : { writtenAt: merged.writtenAt, stale: merged.stale, counts: merged.counts },
     final: final === null ? null : { writtenAt: final.writtenAt, stale: final.stale, counts: final.counts, unowned: final.unowned, cleanup: final.cleanup }, now: c.now(), redact: hideOwn,
     resumable: run !== null && blockerFor(root, id, run, opts ?? {}, c.env, c.now()) === null,
+    rerunStages: run !== null && !live && rerunOffered(root, id, run, markers, opts, c) ? rerunStagesFor(run) : null,
   });
   return { ok: true, course };
 }
