@@ -88,6 +88,29 @@ describe("parseFinalFile", () => {
     expect(r?.cleanup).toEqual({ limitM: 50, dropped: { tree: 2, other: 1 }, treesCut: 1, lines: 1 });
     expect(JSON.stringify(r)).not.toContain(M);
   });
+  it("reads the optional cut, added, keptWhole and floorM2 keys of the cleanup record", () => {
+    const base = { limitM: 50, dropped: { tree: 1 }, treesCut: 0, lines: 1 };
+    const rel = { ...base, cut: { bunker: 1, fairway: 5 }, added: { fairway: 2 }, keptWhole: { tee: 1 }, floorM2: 25 };
+    expect(parse(course({ generator: { relevance: rel } }))?.cleanup).toEqual(rel);
+    const old = parse(course({ generator: { relevance: base } }))?.cleanup;
+    expect(old).toEqual(base);
+    for (const k of ["cut", "added", "keptWhole", "floorM2"]) expect(old).not.toHaveProperty(k);
+  });
+  it("ignores hostile values of the optional cleanup keys", () => {
+    const M = "LEAK-MARKER";
+    const base = { limitM: 50, dropped: { tree: 1 }, treesCut: 0, lines: 1 };
+    const bads: unknown[] = ["x", 3, null, [], [1], { bunker: "1" }, { bunker: -1 }, { bunker: 1.5 }, { bunker: { a: 1 } }, { bunker: [1] }, { bunker: 1e300 }, { bunker: Number.NaN }];
+    for (const bad of bads) {
+      const c = parse(course({ generator: { relevance: { ...base, cut: bad, added: bad, keptWhole: bad } } }))?.cleanup;
+      expect(c, JSON.stringify(bad)).toEqual(base);
+    }
+    for (const bad of ["25", -1, 0, Number.NaN, Infinity, [25], { a: 1 }, null]) {
+      expect(parse(course({ generator: { relevance: { ...base, floorM2: bad } } }))?.cleanup, String(bad)).toEqual(base);
+    }
+    const r = parse(course({ generator: { relevance: { ...base, cut: { green: 2, [M]: 4 }, mystery: M } } }));
+    expect(r?.cleanup).toEqual({ ...base, cut: { green: 2 } });
+    expect(JSON.stringify(r)).not.toContain(M);
+  });
   it("builds confidence from the two picked numbers only", () => {
     const M = "LEAK-MARKER";
     const r = parse(course({ features: [feat("f1", "green", 37, -122, { confidence: { labeler: 0.5, specialist: 0.6, [M]: M } })] }));

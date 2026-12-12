@@ -425,6 +425,14 @@ export interface FinalCleanup {
   dropped: Record<string, number>;
   treesCut: number;
   lines: number;
+  /** Non-tree shapes trimmed at the limit that remain, per class. Absent in files from older code. */
+  cut?: Record<string, number>;
+  /** Extra pieces created when a cut split a shape, per class. */
+  added?: Record<string, number>;
+  /** A hole's only tees/greens kept whole although beyond the limit, per class. */
+  keptWhole?: Record<string, number>;
+  /** The smallest cut piece kept, in square metres. */
+  floorM2?: number;
 }
 
 /** The final course, from `runs/<key>/cache/<key>.json`. Picked fields only; never the whole file, never an id. */

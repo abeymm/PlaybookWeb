@@ -44,13 +44,28 @@ function listedIds(holes: unknown): Set<string> {
   return ids;
 }
 
+/** An optional per-class count record: known class names only; absent unless it is an object whose every value is a safe non-negative integer. */
+function classCounts(v: unknown): Record<string, number> | undefined {
+  if (!isObj(v)) return undefined;
+  const entries = Object.entries(v);
+  if (!entries.every((e): e is [string, number] => count(e[1]) && Number.isSafeInteger(e[1]))) return undefined;
+  return Object.fromEntries(entries.filter(([cls]) => KNOWN_CLASSES.has(cls)));
+}
+
 /** `generator.relevance` when every number is well formed; else null. */
 function cleanupOf(generator: unknown): FinalCleanup | null {
   const r = isObj(generator) && isObj(generator.relevance) ? generator.relevance : null;
   if (r === null || typeof r.limitM !== "number" || !Number.isFinite(r.limitM) || r.limitM < 0 || !count(r.treesCut) || !count(r.lines) || !isObj(r.dropped)) return null;
   const entries = Object.entries(r.dropped);
   if (!entries.every((e): e is [string, number] => count(e[1]))) return null;
-  return { limitM: r.limitM, dropped: Object.fromEntries(entries.filter(([cls]) => KNOWN_CLASSES.has(cls))), treesCut: r.treesCut, lines: r.lines };
+  const cut = classCounts(r.cut);
+  const added = classCounts(r.added);
+  const keptWhole = classCounts(r.keptWhole);
+  const floorM2 = typeof r.floorM2 === "number" && Number.isFinite(r.floorM2) && r.floorM2 > 0 ? r.floorM2 : undefined;
+  return {
+    limitM: r.limitM, dropped: Object.fromEntries(entries.filter(([cls]) => KNOWN_CLASSES.has(cls))), treesCut: r.treesCut, lines: r.lines,
+    ...(cut && { cut }), ...(added && { added }), ...(keptWhole && { keptWhole }), ...(floorM2 !== undefined && { floorM2 }),
+  };
 }
 
 /** Turn a parsed final file into the console's FinalResponse. null when `value` is not an array (or object) holding a course with a `features` array. */

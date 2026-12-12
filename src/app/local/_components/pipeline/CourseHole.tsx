@@ -97,7 +97,7 @@ export default function CourseHole({
         <>
           <p className="text-[11px] text-muted-foreground">The course file as last written.</p>
           {final?.stale && <p className={AMBER}>This course file is from an earlier attempt.</p>}
-          {final?.cleanup && <p className="text-[11px] text-muted-foreground">Cleanup record: shapes beyond {final.cleanup.limitM} m of every hole centre line were removed.</p>}
+          {final?.cleanup && <p className="text-[11px] text-muted-foreground">Cleanup record: shapes are cut at {final.cleanup.limitM} m from every hole centre line. The part beyond it is removed; a shape wholly beyond it is removed whole.</p>}
         </>
       )}
       {n !== null && notReady && data && <p className={AMBER}>hole {n} not ready yet</p>}
