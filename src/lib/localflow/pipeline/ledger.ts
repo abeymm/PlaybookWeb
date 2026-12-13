@@ -22,6 +22,8 @@ export interface LedgerRow {
   summary?: CourseSummary;
   /** The upload record of this attempt (absent when none, or when its result is unknown). */
   push?: PushRecord;
+  /** True when the driver only retried the upload of this attempt (no steps ran). Absent otherwise. */
+  uploadOnly?: true;
 }
 
 export interface ParsedLedger {
@@ -57,6 +59,7 @@ function parseLine(line: string): { row: LedgerRow; vendorId: string | null } | 
   if (summary !== null) row.summary = summary;
   const push = parsePush(o.push);
   if (push !== null) row.push = push;
+  if (o.uploadOnly === true) row.uploadOnly = true;
   return { row, vendorId: str(o.golfapiId) };
 }
 

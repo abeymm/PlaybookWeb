@@ -9,6 +9,9 @@ export const RERUN_STARTED = "Started.";
 export const RERUN_GENERIC_REFUSAL = "The driver refused this. Nothing was started.";
 export const NO_RERUN_YET = "The pipeline code on this Mac does not have Run again yet.";
 
+/** Next to "Run again…" for a course whose upload failed (run with upload on): a resume goes straight to the upload only when the files are unchanged. */
+export const UPLOAD_RETRY_NOTE = "A resume retries only the upload when the files have not changed. Use Run again to run the steps again first.";
+
 export const PENDING_NOTE = "A failed or stopped run-again stays pending; the next start tries it again.";
 
 const NOT_FINISHED = "This course has not finished yet. Use Run the list… instead.";

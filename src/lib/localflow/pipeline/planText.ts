@@ -1,6 +1,6 @@
 // planText.ts — pure: the plain sentences of the "Run the list" dialog.
 
-import { uploadOnLine } from "./archiveText";
+import { retryUploadLines, uploadOnLine } from "./archiveText";
 import type { PlanResponse, PlanUpload } from "./types";
 
 export const NOTHING_TO_RUN = "Nothing to run. Every course in the list is done or skipped.";
@@ -20,6 +20,7 @@ export function uploadLines(u: PlanUpload | undefined): string[] {
   return [
     uploadOnLine(u.removeLocal),
     ...(n > 0 ? [n === 1 ? "1 finished course was not uploaded. This start will not upload it." : `${n} finished courses were not uploaded. This start will not upload them.`] : []),
+    ...retryUploadLines(u.uploadOnly ?? 0),
   ];
 }
 

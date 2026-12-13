@@ -1,6 +1,6 @@
 // newRunText.ts — pure: the plain sentences and prefills of the "New run" dialog. Client-safe.
 
-import { runUploadSentence, uploadOnLine } from "./archiveText";
+import { RESUME_RETRY_LINE, runUploadSentence, uploadOnLine } from "./archiveText";
 import type { NewRunPlan, RunListEntry } from "./types";
 
 export const NO_TEMPLATE_TEXT = "No run with a usable start record exists yet, so there are no settings to copy.";
@@ -13,9 +13,9 @@ export const REMOVE_WARNING = "A removed course cannot be opened on the map or r
 export const UPLOAD_NOT_SET_UP = "Upload is not set up on this console.";
 
 /** What the Resume confirm says: empty for a run without upload (Resume stays one click). */
-export function resumeConfirmLines(u: { on: boolean; removeLocal: boolean } | undefined): string[] {
+export function resumeConfirmLines(u: { on: boolean; removeLocal: boolean } | undefined, failedUploads = 0): string[] {
   const line = runUploadSentence(u);
-  return line === null ? [] : [line, ...(u?.removeLocal ? [REMOVE_WARNING] : [])];
+  return line === null ? [] : [line, ...(u?.removeLocal ? [REMOVE_WARNING] : []), ...(failedUploads > 0 ? [RESUME_RETRY_LINE] : [])];
 }
 
 /** The upload line of a new run's check (empty when upload is off). */

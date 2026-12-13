@@ -2,7 +2,7 @@
 // Picked fields only; nothing read from disk is spread or passed through. Free text goes through the `redact` callbacks.
 
 import { MISSING_REASON, rerunBlockReason } from "./archive";
-import { buildBoard, isInterrupted, startedAtOrAfter } from "./lanes";
+import { buildBoard, isInterrupted, isPushFailed, startedAtOrAfter } from "./lanes";
 import { holeProgress, writtenDuringAttempt } from "./holes";
 import type { LedgerRow } from "./ledger";
 import { safeToken } from "./redact";
@@ -89,7 +89,7 @@ export function attemptRows(rows: LedgerRow[], opts: { startedAt: string | null;
     attempt: r.attempt, startedAt: r.started, endedAt: r.ended, seconds: r.seconds, status: safeToken(r.status) ?? OTHER,
     failureClass: r.failureClass === null ? null : (safeToken(r.failureClass) ?? opts.redact(r.failureClass)),
     thisStart: startedAtOrAfter(r.started, opts.startedAt), interrupted: isInterrupted(r.status, r.failureClass),
-    ...(r.rerunFrom === undefined ? {} : { rerunFrom: r.rerunFrom }),
+    ...(r.rerunFrom === undefined ? {} : { rerunFrom: r.rerunFrom }), ...(r.uploadOnly === true ? { uploadOnly: true as const } : {}),
   }));
 }
 
@@ -123,6 +123,8 @@ export interface CourseFacts {
   rerunStages?: string[] | null;
   /** The course folder exists on this Mac (one lstat); false: no run again is offered. Absent: not checked. */
   folderExists?: boolean;
+  /** The run's recorded start uploads (for the note beside "Run again…"); absent or false: no note. */
+  uploadOn?: boolean;
   /** What the archive says about the course (extra fields are not copied). Absent: the response has no archive block. */
   archive?: CourseArchive | null;
   /** The saved summary (vendor ids already hidden); null or absent when none. */
@@ -156,6 +158,7 @@ function stageStrip(f: CourseFacts, attemptStart: string | null, newest: LedgerR
   const cells = stageCells({
     stageOrder: f.run.stageOrder, optionalStages: f.run.optionalStages, stagesArg: f.run.stagesArg, defaultStages: f.run.defaultStages,
     courseRunFlags: f.run.courseRunFlags, timing: f.timing, attemptStartedAt: attemptStart ?? EPOCH, rerunFrom: rerunFromOf(f, running, newest),
+    uploadOnly: f.marker !== null ? f.marker.uploadOnly === true : newest?.uploadOnly === true, // the marker says so while it runs; the ledger row after
   });
   return running ? cells : cells.map((c) => (c.state === "running" ? { ...c, state: "waiting" } : c));
 }
@@ -175,7 +178,9 @@ export function writtenBeforeAttempt(mtimeMs: number, attemptStart: string | nul
 const headerAttempt = (last: AttemptRow | undefined): number | null => (last !== undefined && last.attempt >= 1 ? last.attempt : null);
 
 /** "Run again…" is offered for a finished or failed (not cut off) newest result when the run allows a start from the page. */
-function rerunOf(f: CourseFacts, lane: CourseDetailResponse["lane"], newest: AttemptRow | undefined): CourseDetailResponse["rerun"] {
+function rerunOf(f: CourseFacts, lane: CourseDetailResponse["lane"], newest: AttemptRow | undefined, uploadFailure: boolean, retryNote: boolean): CourseDetailResponse["rerun"] {
+  // An upload failure (also in the pending lane) is offered like a settled result. `uploadRetry` asks the page for the note about a resume that only uploads.
+  if (uploadFailure && f.rerunStages && f.rerunStages.length > 0 && lane !== "current") return { stages: f.rerunStages, ...(retryNote ? { uploadRetry: true } : {}) };
   const settled = newest !== undefined && (newest.status === "ok" || newest.status === "failed") && !newest.interrupted;
   return f.rerunStages && f.rerunStages.length > 0 && lane === "completed" && settled ? { stages: f.rerunStages } : null;
 }
@@ -183,14 +188,20 @@ function rerunOf(f: CourseFacts, lane: CourseDetailResponse["lane"], newest: Att
 const pickArchive = (a: CourseArchive): CourseArchive => ({
   upload: a.upload, local: a.local, keptForReview: a.keptForReview, removalAsked: a.removalAsked, removalIncomplete: a.removalIncomplete,
   files: a.files, bytes: a.bytes, storageClass: a.storageClass, pushedAt: a.pushedAt,
+  ...(a.alreadyThere === undefined ? {} : { alreadyThere: a.alreadyThere }), ...(a.uploadOnly === true ? { uploadOnly: true as const } : {}),
+  ...(a.folderChanged === true ? { folderChanged: true as const } : {}),
 });
 
 /** The run again offer; with the local folder gone (a course with a result) it is empty and carries the reason. */
 function rerunFor(f: CourseFacts, lane: CourseDetailResponse["lane"], newest: AttemptRow | undefined): CourseDetailResponse["rerun"] {
+  const last = f.rows.filter((r) => r.key === f.key).pop(); // the raw newest row: AttemptRow's failure class is redacted
+  const uploadFailure = last !== undefined && isPushFailed(last.status, last.failureClass);
+  const retryNote = uploadFailure && last.failureClass === "push-failed" && last.push?.result !== "folder-changed" && f.uploadOn === true; // the driver runs a refused or changed-folder upload normally
   const reason = f.archive ? rerunBlockReason(f.archive.local) : null;
   if (reason !== null) return { stages: [], reason };
   // A course that has a result but no folder on this Mac cannot be run again, whatever the run allows.
-  return f.folderExists === false && lane === "completed" ? { stages: [], reason: MISSING_REASON } : rerunOf(f, lane, newest);
+  // An upload failure that waits in the pending lane (earlier start) counts like a settled one.
+  return f.folderExists === false && (lane === "completed" || (uploadFailure && lane === "pending")) ? { stages: [], reason: MISSING_REASON } : rerunOf(f, lane, newest, uploadFailure, retryNote);
 }
 
 /** Assemble the drill-down response from facts already read. The lane rule is the board's (`buildBoard`). */

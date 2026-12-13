@@ -1,5 +1,6 @@
 // AttemptsTable — the ledger rows of one course, newest first. Scrolls sideways inside its own box.
 
+import { UPLOAD_ONLY_LABEL } from "@/lib/localflow/pipeline/archiveText";
 import { attemptStatusView, formatDuration, localTime } from "@/lib/localflow/pipeline/format";
 import type { AttemptRow } from "@/lib/localflow/pipeline/types";
 
@@ -23,6 +24,7 @@ export default function AttemptsTable({ attempts }: { attempts: AttemptRow[] }) 
                   <td className="px-2 py-1 tabular-nums">
                     {a.attempt}
                     {a.rerunFrom && <span className="ml-1 text-[10px] text-muted-foreground">run again from {a.rerunFrom}</span>}
+                    {a.uploadOnly && <span className="ml-1 text-[10px] text-muted-foreground" title="the steps were not run again">{UPLOAD_ONLY_LABEL}</span>}
                     {!a.thisStart && <span className="ml-1 text-[10px] text-muted-foreground" title="from an earlier start">earlier start</span>}
                   </td>
                   <td className="px-2 py-1">{localTime(a.startedAt)}</td>

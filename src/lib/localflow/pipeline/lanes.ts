@@ -35,6 +35,9 @@ export interface Board {
 /** True for a row cut off by a stop: status "failed" with failure class "interrupted". */
 export const isInterrupted = (status: string, failureClass: string | null): boolean => status === "failed" && failureClass === "interrupted";
 
+/** True for a row of a failed or refused upload: status "failed" with failure class "push-failed" or "push-refused". */
+export const isPushFailed = (status: string, failureClass: string | null): boolean => status === "failed" && (failureClass === "push-failed" || failureClass === "push-refused");
+
 const ms = (t: string | null): number => (t === null ? Number.NaN : Date.parse(t));
 
 function groupRows(rows: LedgerRow[]): Map<string, LedgerRow[]> {
@@ -85,7 +88,7 @@ function completedFromRow(row: LedgerRow, input: BoardInput, inToRun: boolean): 
     endedAt: row.ended, seconds: row.seconds, thisStart,
     mayRetry: failed && input.driverAlive && inToRun && thisStart,
     retryOnResume: failed && !input.driverAlive, interrupted: isInterrupted(row.status, row.failureClass),
-    ...(row.rerunFrom === undefined ? {} : { rerunFrom: row.rerunFrom }),
+    ...(row.rerunFrom === undefined ? {} : { rerunFrom: row.rerunFrom }), ...(row.uploadOnly === true ? { uploadOnly: true as const } : {}),
   };
 }
 
@@ -115,7 +118,7 @@ function countCompleted(items: CompletedItem[]): Pick<BoardCounts, "ok" | "faile
 }
 
 function makeEta(completed: CompletedItem[], pending: PendingItem[] | null, current: number, workers: number | null): BoardEta {
-  const ok = completed.filter((c) => c.status === "ok" && c.thisStart && c.seconds !== null);
+  const ok = completed.filter((c) => c.status === "ok" && c.thisStart && c.seconds !== null && c.uploadOnly !== true);
   const mean = ok.length === 0 ? null : ok.reduce((s, c) => s + (c.seconds ?? 0), 0) / ok.length;
   const canRemain = mean !== null && workers !== null && workers > 0 && pending !== null;
   return { meanOkSeconds: mean, remainingSeconds: canRemain ? ((pending.length + current) * mean) / workers : null };

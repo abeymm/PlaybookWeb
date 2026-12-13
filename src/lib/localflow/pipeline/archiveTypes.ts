@@ -7,7 +7,7 @@ import type { FinalCleanup } from "./types";
 // Nothing here carries a vendor id, a bucket name, the archive path, a hash or the receipt's file list.
 
 export type PushResult =
-  | "ok" | "dry-run" | "upload-failed" | "verify-failed" | "refused" | "marker-failed" | "receipt-failed" | "skipped-no-verdict";
+  | "ok" | "dry-run" | "upload-failed" | "verify-failed" | "refused" | "marker-failed" | "receipt-failed" | "skipped-no-verdict" | "folder-changed";
 
 /** The ledger row's `push` object, bounded. The driver's `error` text is never read. */
 export interface PushRecord {
@@ -19,6 +19,8 @@ export interface PushRecord {
   keptForReview: boolean;
   /** Removal of the local folder was asked for after this upload. Whether it happened is read from the disk. */
   removeLocal: boolean;
+  /** Course files not sent because the archive already had them with the same bytes (absent when the driver did not say). */
+  alreadyThere?: number;
 }
 
 export interface SummarySources {
@@ -65,6 +67,12 @@ export interface CourseArchive {
   bytes: number | null;
   storageClass: string | null;
   pushedAt: string | null;
+  /** From the newest row that has a push: files not sent again. Present only when the driver gave a number. */
+  alreadyThere?: number;
+  /** True when the newest attempt only retried the upload. Present only then. */
+  uploadOnly?: true;
+  /** True when the newest row that has a push says the course's files changed during an upload retry. Present only then. */
+  folderChanged?: true;
 }
 
 /** The part of CourseArchive the board shows, plus the hole count (from the saved summary, for a course whose timing file is gone). */

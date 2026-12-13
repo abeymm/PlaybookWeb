@@ -35,6 +35,8 @@ export interface PlanLine {
   rerun?: { from: string; stages: string[] };
   /** Present only when the plan line carries a well-formed `upload` object: finished courses this start skips (and so does not upload). Nothing else is read from it. */
   doneNotUploaded?: number;
+  /** Present only when the `upload` object has a whole number `uploadOnly`: courses that would get an upload-only attempt. */
+  uploadOnly?: number;
 }
 
 /** The plan command: the checked python directly (no caffeinate), `--plan` among the driver flags (before any `--` tail). */
@@ -101,6 +103,7 @@ export function parsePlanLine(stdout: string): PlanLine | null {
   if (rerun !== undefined) line.rerun = rerun;
   const notUploaded = doneNotUploadedOf(v.upload);
   if (notUploaded !== undefined) line.doneNotUploaded = notUploaded;
+  if (isObj(v.upload) && count(v.upload.uploadOnly)) line.uploadOnly = v.upload.uploadOnly;
   return line;
 }
 
@@ -132,6 +135,6 @@ export function toPlanResponse(run: string, startedAt: string, p: PlanLine, rows
     run, sha: p.sha, startedAt, rows: p.rows, inScope: p.inScope, done: p.done, skipped: p.skipped, beyondLimit: p.beyondLimit,
     toRun: all.length, shown: all.slice(0, SHOWN_COURSES), counts,
     ...(p.pendingRerun === undefined ? {} : { pendingRerun: p.pendingRerun }), ...(p.rerun === undefined ? {} : { rerun: p.rerun }),
-    ...(upload?.on ? { upload: { on: true as const, removeLocal: upload.removeLocal, doneNotUploaded: p.doneNotUploaded ?? 0 } } : {}),
+    ...(upload?.on ? { upload: { on: true as const, removeLocal: upload.removeLocal, doneNotUploaded: p.doneNotUploaded ?? 0, ...(p.uploadOnly === undefined ? {} : { uploadOnly: p.uploadOnly }) } } : {}),
   };
 }

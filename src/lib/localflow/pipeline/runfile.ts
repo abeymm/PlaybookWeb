@@ -44,6 +44,8 @@ export interface Marker {
   started: string;
   pid: number | null;
   driverPid: number | null;
+  /** The driver wrote `uploadOnly: true`: this attempt only uploads (no steps run). Absent otherwise. */
+  uploadOnly?: true;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -104,5 +106,8 @@ export function parseRunFile(value: unknown): RunFile | null {
 export function parseMarker(value: unknown): Marker | null {
   if (!isObj(value) || typeof value.key !== "string" || !isValidCourseKey(value.key) || typeof value.started !== "string") return null;
   const attempt = num(value.attempt);
-  return { key: value.key, attempt: attempt !== null && Number.isInteger(attempt) ? attempt : 0, started: value.started, pid: num(value.pid), driverPid: num(value.driverPid) };
+  return {
+    key: value.key, attempt: attempt !== null && Number.isInteger(attempt) ? attempt : 0, started: value.started, pid: num(value.pid), driverPid: num(value.driverPid),
+    ...(value.uploadOnly === true ? { uploadOnly: true as const } : {}),
+  };
 }

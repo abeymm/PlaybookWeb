@@ -111,6 +111,8 @@ export interface CompletedItem {
   interrupted: boolean;
   /** The newest ledger row was a "run again" from this step (absent otherwise). */
   rerunFrom?: string;
+  /** The newest row only retried the upload: its time is not a course time, so the average and the time left leave it out. */
+  uploadOnly?: true;
 }
 
 export interface BoardCounts {
@@ -263,6 +265,8 @@ export interface PlanUpload {
   removeLocal: boolean;
   /** Finished courses this start skips and so does not upload. */
   doneNotUploaded: number;
+  /** Courses whose failed upload would be retried without running the steps again (absent when the driver did not say). */
+  uploadOnly?: number;
 }
 
 export interface ControlResponse {
@@ -487,6 +491,8 @@ export interface AttemptRow {
   interrupted: boolean;
   /** A "run again" attempt: the step it started from (absent otherwise). */
   rerunFrom?: string;
+  /** The attempt only retried the upload: no steps, exit code or stage times (the page says "Upload only"). */
+  uploadOnly?: true;
 }
 
 export interface QcFindingRow {
@@ -538,7 +544,7 @@ export interface CourseDetailResponse {
   generatedAt: string;
   /** "Run again…" may be offered for this course: the steps it can start from; null when it may not (additive).
    *  `reason` is set (with empty `stages`) when the local folder is gone: the page shows it instead of the button. */
-  rerun?: { stages: string[]; reason?: string } | null;
+  rerun?: { stages: string[]; reason?: string; uploadRetry?: boolean } | null;
   /** What the archive says about this course (additive; always present from the server). */
   archive?: CourseArchive;
   /** The facts the batch driver saved with the newest result; null when it saved none. They survive when the local folder is removed. */

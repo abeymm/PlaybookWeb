@@ -60,6 +60,28 @@ export function uploadFacts(a: Pick<CourseArchive, "files" | "bytes" | "storageC
   ].filter((p): p is string => p !== null).join(" · ");
 }
 
+/** Shown where the exit code or step times of an attempt would be, for an attempt that only retried the upload. */
+export const UPLOAD_ONLY_LABEL = "Upload only";
+
+const ONLY_UPLOAD_LINE = "This attempt only retried the upload. The steps were not run again.";
+
+/** The notes of the upload facts: files the archive already had, and an attempt that only retried the upload. Empty when neither applies. */
+export function uploadNotes(a: Pick<CourseArchive, "alreadyThere" | "uploadOnly" | "folderChanged"> | undefined | null): string[] {
+  const n = a?.alreadyThere ?? 0;
+  return [
+    ...(n > 0 ? [`Already in the archive: ${n} ${n === 1 ? "file" : "files"}. Not sent again.`] : []),
+    ...(a?.uploadOnly === true ? [ONLY_UPLOAD_LINE] : []),
+    ...(a?.folderChanged === true ? ["The course's files changed during the upload retry. The next resume runs the course again."] : []),
+  ];
+}
+
+/** The resume confirm's line for a run with upload on and a failed upload: no count, because the driver decides per course. */
+export const RESUME_RETRY_LINE = "Courses whose upload failed are uploaded again. Their steps are not run again unless their files changed.";
+
+/** "N failed uploads will be retried. Their steps are not run again."; empty for 0. */
+export const retryUploadLines = (n: number): string[] =>
+  n > 0 ? [n === 1 ? "1 failed upload will be retried. Its steps are not run again." : `${n} failed uploads will be retried. Their steps are not run again.`] : [];
+
 /** The sources that are known, one line each. */
 export function sourceLines(s: SummarySources): string[] {
   return [

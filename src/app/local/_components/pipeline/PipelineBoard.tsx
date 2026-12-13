@@ -93,7 +93,7 @@ export default function PipelineBoard() {
           {startingRun !== null && !runs.some((r) => r.id === startingRun) && (
             <p className="text-xs text-muted-foreground">The run is starting. It will appear in the run list shortly.</p>
           )}
-          {board && <RunControlBar key={board.run.id} runId={board.run.id} control={board.control} current={board.current} upload={runs.find((r) => r.id === board.run.id)?.upload} onDone={onControlDone} />}
+          {board && <RunControlBar key={board.run.id} runId={board.run.id} control={board.control} current={board.current} upload={runs.find((r) => r.id === board.run.id)?.upload} failedUploads={board.archiveTotals.failed} onDone={onControlDone} />}
           {staleError && runs && (
             <p className="text-xs text-muted-foreground">last update failed: {staleError.message}</p>
           )}

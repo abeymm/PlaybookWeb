@@ -47,6 +47,8 @@ export interface StageCellsInput {
   attemptStartedAt: string;
   /** A run again of this attempt started at this step: the steps before it keep their results (shown "kept"). */
   rerunFrom?: string | null;
+  /** The attempt only retries the upload: no step runs, so every asked-for step keeps its earlier result ("kept") and none is "running". */
+  uploadOnly?: boolean;
 }
 
 function askedFor(i: StageCellsInput): Set<string> {
@@ -73,7 +75,7 @@ export function stageCells(i: StageCellsInput): StageCell[] {
   let runningTaken = false;
   const cut = i.rerunFrom ? i.stageOrder.indexOf(i.rerunFrom) : -1;
   return i.stageOrder.map((name, at): StageCell => {
-    if (at < cut && asked.has(name)) return { name, state: "kept", seconds: null };
+    if ((at < cut || i.uploadOnly === true) && asked.has(name)) return { name, state: "kept", seconds: null };
     const t = i.timing?.stages[name];
     if (t && doneThisAttempt(t.ranAt, startMs)) return { name, state: "done", seconds: t.seconds };
     if (skipped.has(name)) return { name, state: "skipped", seconds: null };

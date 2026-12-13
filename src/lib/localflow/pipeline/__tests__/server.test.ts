@@ -97,6 +97,19 @@ describe("loadBoard", () => {
     expect(r.board.current[0].holes).toEqual({ expected: 18, done: [1, 2], kept: [], lastHole: 2, lastKeptHole: null });
     expect(r.board.run).toMatchObject({ id: "a", hasRunFile: true, workers: 2, gitCommit: "61dd85a", pass: null, live: true });
   });
+  it("a running upload-only marker gives a board card with no running step; a normal marker still does", () => {
+    const base = { run: runFileJson({ toRun: [K1, K2], stagesArg: "seed,generate" }), ledger: [ledgerRow(K1, { status: "failed", failureClass: "push-failed" })], timing: { [K1]: timingJson(K1, { seed: T0, generate: T0 }) } };
+    makeRun(root, "up", { ...base, markers: { [K1]: marker(K1, { attempt: 2, started: T2, pid: null, uploadOnly: true }) } });
+    makeRun(root, "norm", { ...base, markers: { [K1]: marker(K1, { attempt: 2, started: T2 }) } });
+    const states = (id: string) => {
+      const r = loadBoard(root, id, opts());
+      if (!r.ok) throw new Error(r.error);
+      return r.board.current[0].stages.map((s) => s.state);
+    };
+    expect(states("up")).not.toContain("running");
+    expect(states("up")).toContain("kept");
+    expect(states("norm")).toContain("running");
+  });
   it("hole files older than the attempt are kept", () => {
     makeRun(root, "a", { run: runFileJson({ toRun: [K1] }), markers: { [K1]: marker(K1) }, holes: { [K1]: ["01.json", "02.json"] } });
     const old = path.join(root, "a", "runs", K1, "holes", "01.json");

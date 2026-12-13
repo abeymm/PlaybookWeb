@@ -27,7 +27,7 @@ import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
 import { holeProgress } from "./holes";
-import { rerunStagesFor } from "./control";
+import { rerunStagesFor, uploadOf } from "./control";
 import { blockerFor, controlFor, earlierProcessAlive, lockHeldBy, resetControlCaches, type ControlDeps } from "./controlFacts";
 import type { BoardResponse, BoardRun, CourseDetailResponse, CourseSummary, FinalResponse, HoleResponse, LogResponse, MergedResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
@@ -267,7 +267,7 @@ function makeFacts(root: string, id: string, run: RunFile | null, markers: Marke
     if (timing?.name) nameCache.set(`${root}\0${id}\0${key}`, { name: timing.name });
     const stages = run === null ? [] : stageCells({
       stageOrder: run.stageOrder, optionalStages: run.optionalStages, stagesArg: run.stagesArg, defaultStages: run.defaultStages,
-      courseRunFlags: run.courseRunFlags, timing, attemptStartedAt: m.started, rerunFrom: run.rerun?.keys.includes(key) ? run.rerun.from : null,
+      courseRunFlags: run.courseRunFlags, timing, attemptStartedAt: m.started, rerunFrom: run.rerun?.keys.includes(key) ? run.rerun.from : null, uploadOnly: m.uploadOnly === true,
     });
     return { name: timing?.name ?? fallback.get(key) ?? null, state, stages, holes: holeProgress(listHoles(root, id, key), Date.parse(m.started), timing?.holes ?? null) };
   };
@@ -558,7 +558,7 @@ export function loadCourseDetail(root: string, id: string, key: string, opts?: S
     merge: merged === null ? null : { writtenAt: merged.writtenAt, stale: merged.stale, counts: merged.counts },
     final: final === null ? null : { writtenAt: final.writtenAt, stale: final.stale, counts: final.counts, unowned: final.unowned, cleanup: final.cleanup }, now: c.now(), redact: hideOwn,
     resumable: run !== null && blockerFor(root, id, run, opts ?? {}, c.env, c.now()) === null,
-    archive, summary, folderExists: archive.folderExists,
+    archive, summary, folderExists: archive.folderExists, uploadOn: run?.launch ? uploadOf(run.launch).on : false,
     rerunStages: run !== null && !live && rerunOffered(root, id, run, markers, opts, c) ? rerunStagesFor(run) : null,
   });
   return { ok: true, course };

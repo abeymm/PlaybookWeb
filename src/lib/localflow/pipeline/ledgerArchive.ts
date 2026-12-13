@@ -8,7 +8,7 @@ import { LONG_DIGIT_RUN, safeToken } from "./redact";
 import type { CourseSummary, PushRecord, PushResult, SummarySources } from "./types";
 
 export const PUSH_RESULTS: ReadonlySet<string> = new Set<PushResult>([
-  "ok", "dry-run", "upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "skipped-no-verdict",
+  "ok", "dry-run", "upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "skipped-no-verdict", "folder-changed",
 ]);
 const MAX_MAP = 100;
 /** The name is kept longer than it is shown: the server hides vendor ids first and then cuts it to the display length (a cut must not leave a piece of an id). */
@@ -73,7 +73,9 @@ export function parseSummary(v: unknown): CourseSummary | null {
 /** The ledger row's `push`, or null when it is not an object or its `result` is not a known value. */
 export function parsePush(v: unknown): PushRecord | null {
   if (!isObj(v) || typeof v.result !== "string" || !PUSH_RESULTS.has(v.result)) return null;
+  const alreadyThere = nonNeg(v.alreadyThere);
   return {
+    ...(alreadyThere === null ? {} : { alreadyThere }),
     result: v.result as PushResult, files: nonNeg(v.files), bytes: nonNeg(v.bytes), storageClass: safeToken(v.storageClass),
     seconds: typeof v.seconds === "number" && Number.isFinite(v.seconds) && v.seconds >= 0 ? v.seconds : null,
     keptForReview: v.keptForReview === true, removeLocal: v.removeLocal === true,

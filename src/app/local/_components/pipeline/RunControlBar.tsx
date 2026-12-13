@@ -42,6 +42,7 @@ export default function RunControlBar({
   control,
   current,
   upload,
+  failedUploads = 0,
   onDone,
 }: {
   runId: string;
@@ -49,6 +50,8 @@ export default function RunControlBar({
   current: CurrentCard[];
   /** What the run's recorded start says about upload (the runs answer); undefined while unknown. */
   upload?: { on: boolean; removeLocal: boolean };
+  /** Courses of the run whose upload failed (the board's totals); the resume confirm says they are retried without their steps. */
+  failedUploads?: number;
   onDone: (action: ControlAction, runId: string) => void;
 }) {
   const [busy, setBusy] = useState<ControlAction | null>(null);
@@ -95,7 +98,7 @@ export default function RunControlBar({
   const buttons = controlButtons(control);
   const shownNote = lock && lock.phase === control.phase ? lock.note : null;
   const offer = resumeOffer(control);
-  const resumeLines = resumeConfirmLines(upload);
+  const resumeLines = resumeConfirmLines(upload, failedUploads);
   const uploadNote = runUploadSentence(upload);
   const pauseNote = control.pauseBlocked;
   const label = phaseLabel(control.phase);
