@@ -12,7 +12,7 @@ const LAUNCH: LaunchRecord = {
   argv: ["--out-root", "/PB/runs/old", "--worklist", "/PB/runs/private/worklist-old.csv", "--db-dir", "/PB/db", "--workers", "2", "--limit", "5", "--shards", "1/4", "--stages", "seed,generate,cutout", "--cutout", "--timeout-min", "90", "--", "--read-stats", "--green-model", "/PB/Train/models/m.pt"],
   env: { CD_UPLOAD: "none", PATH: "/usr/bin", CLOUD_SOURCES_NAIP_YEAR: "2022" }, secretEnv: [],
 };
-const TO = { outRoot: "/PB/runs/grp/new", worklist: "/PB/runs/grp/private/worklist-new.csv", workers: 4 };
+const TO = { outRoot: "/PB/runs/grp/new", worklist: "/PB/runs/grp/private/worklist-new.csv", workers: 4, upload: false, removeLocal: false };
 const mk = (over: Partial<LaunchRecord> = {}): LaunchRecord => ({ ...LAUNCH, ...over });
 const ok = (l: LaunchRecord, to = TO): LaunchRecord => {
   const r = composeLaunch(l, to);
@@ -65,6 +65,49 @@ describe("composeLaunch", () => {
   });
 });
 
+describe("composeLaunch: upload", () => {
+  const HEAD = ["--out-root", "/PB/runs/old", "--worklist", "/PB/runs/private/worklist-old.csv", "--db-dir", "/PB/db"];
+  const argvOf = (l: LaunchRecord, to: Partial<typeof TO>) => ok(l, { ...TO, ...to }).argv;
+  const has = (l: LaunchRecord, to: Partial<typeof TO>, flag: string) => argvOf(l, to).slice(0, argvOf(l, to).indexOf("--")).includes(flag);
+  const up = mk({ argv: [...HEAD, "--push-root", "--delete-local-after-push", "--", "--read-stats"] });
+  it("a template without upload: the form's choice is added before the separator", () => {
+    expect(argvOf(LAUNCH, { upload: true })).toEqual(expect.arrayContaining(["--push-root"]));
+    expect(has(LAUNCH, { upload: true }, "--push-root")).toBe(true);
+    expect(has(LAUNCH, { upload: true }, "--delete-local-after-push")).toBe(false);
+    expect(has(LAUNCH, { upload: true, removeLocal: true }, "--delete-local-after-push")).toBe(true);
+  });
+  it("a template with upload is a valid source; the new argv is exactly what the form chose", () => {
+    expect(has(up, { upload: true, removeLocal: true }, "--push-root")).toBe(true);
+    expect(has(up, { upload: true, removeLocal: true }, "--delete-local-after-push")).toBe(true);
+    expect(has(up, { upload: true, removeLocal: false }, "--delete-local-after-push")).toBe(false);
+    expect(has(up, {}, "--push-root")).toBe(false);
+    expect(has(up, {}, "--delete-local-after-push")).toBe(false);
+  });
+  it("each flag appears once, bare, and the tail is untouched", () => {
+    const a = argvOf(up, { upload: true, removeLocal: true });
+    expect(a.filter((t) => t === "--push-root")).toHaveLength(1);
+    expect(a.filter((t) => t === "--delete-local-after-push")).toHaveLength(1);
+    expect(a.slice(a.indexOf("--"))).toEqual(["--", "--read-stats"]);
+    expect(a[a.indexOf("--push-root") + 1]).not.toBe(TO.outRoot);
+  });
+  it("without a separator the flags still land in the driver part", () => {
+    const l = mk({ argv: ["--out-root", "/x", "--worklist", "/y"] });
+    expect(argvOf(l, { upload: true, removeLocal: true })).toEqual(["--out-root", TO.outRoot, "--worklist", TO.worklist, "--workers", "4", "--push-root", "--delete-local-after-push"]);
+  });
+  it("removing local files needs the upload", () => {
+    expect(composeLaunch(LAUNCH, { ...TO, upload: false, removeLocal: true })).toBe("This start removes local files without an upload.");
+  });
+  it("the result passes the launch check when the console has the root, and not without it", () => {
+    const run = parseRunFile(runFileJson({ control: { version: 1 }, launch: ok(up, { ...TO, upload: true, removeLocal: true }) })) as RunFile;
+    const facts: ControlFacts = {
+      runDir: TO.outRoot, allowedPython: "/venv/bin/python", trainingRoots: ["/PB/Train"], playbookRoot: "/PB", serverEnv: { PLAYBOOK_PUSH_ROOT: "x" },
+      exists: () => true, realpath: (p) => p, worklistSha256: () => "abc", secretAvailable: () => true,
+    };
+    expect(startBlocker(run, facts)).toBeNull();
+    expect(startBlocker(run, { ...facts, serverEnv: {} })).toContain("upload is not set up on this console");
+  });
+});
+
 describe("segment and workers rules", () => {
   it.each(["a", "Run-1", "a.b_c", "x".repeat(64)])("accepts %s", (v) => expect(segmentProblem(v, "name")).toBeNull());
   it.each(["", "..", "a..b", "a/b", "-a", ".a", "a b", "x".repeat(65), "a\0b", "é"])("refuses %j", (v) => expect(typeof segmentProblem(v, "name")).toBe("string"));
@@ -83,21 +126,26 @@ describe("segment and workers rules", () => {
 });
 
 describe("newRunToken", () => {
-  const T = ["grp/old", "2026-12-10T23:10:00Z", LAUNCH, "grp/new", 4] as const;
+  const T = ["grp/old", "2026-12-10T23:10:00Z", LAUNCH, "grp/new", 4, false, false] as const;
   const tok = (...a: Parameters<typeof newRunToken>) => newRunToken(...a);
   it("is 64 hex and stable (key order of the launch does not matter)", () => {
     expect(tok(...T)).toMatch(/^[0-9a-f]{64}$/);
     const reordered = { secretEnv: LAUNCH.secretEnv, env: { PATH: "/usr/bin", CLOUD_SOURCES_NAIP_YEAR: "2022", CD_UPLOAD: "none" }, argv: LAUNCH.argv, cwd: LAUNCH.cwd, script: LAUNCH.script, python: LAUNCH.python };
-    expect(tok("grp/old", T[1], reordered, "grp/new", 4)).toBe(tok(...T));
+    expect(tok("grp/old", T[1], reordered, "grp/new", 4, false, false)).toBe(tok(...T));
   });
   it("changes with the start time, launch, new run id, workers and template", () => {
     const base = tok(...T);
-    expect(tok(T[0], "2026-12-11T00:00:00Z", T[2], T[3], T[4])).not.toBe(base);
-    expect(tok(T[0], T[1], mk({ argv: [...LAUNCH.argv, "--allow-partial-greens"] }), T[3], T[4])).not.toBe(base);
-    expect(tok(T[0], T[1], T[2], "grp/other", T[4])).not.toBe(base);
-    expect(tok(T[0], T[1], T[2], "other", T[4])).not.toBe(base);
-    expect(tok(T[0], T[1], T[2], T[3], 5)).not.toBe(base);
-    expect(tok("grp/else", T[1], T[2], T[3], T[4])).not.toBe(base);
+    expect(tok(T[0], "2026-12-11T00:00:00Z", T[2], T[3], T[4], false, false)).not.toBe(base);
+    expect(tok(T[0], T[1], mk({ argv: [...LAUNCH.argv, "--allow-partial-greens"] }), T[3], T[4], false, false)).not.toBe(base);
+    expect(tok(T[0], T[1], T[2], "grp/other", T[4], false, false)).not.toBe(base);
+    expect(tok(T[0], T[1], T[2], "other", T[4], false, false)).not.toBe(base);
+    expect(tok(T[0], T[1], T[2], T[3], 5, false, false)).not.toBe(base);
+    expect(tok("grp/else", T[1], T[2], T[3], T[4], false, false)).not.toBe(base);
+  });
+  it("binds both upload choices: each of the four combinations gives its own token", () => {
+    const all = [[false, false], [true, false], [true, true]].map(([u, r]) => tok(T[0], T[1], T[2], T[3], T[4], u, r));
+    expect(new Set(all).size).toBe(3);
+    expect(tok(T[0], T[1], T[2], T[3], T[4], false, true)).not.toBe(all[0]);
   });
 });
 

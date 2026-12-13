@@ -49,11 +49,12 @@ describe("resumeBlocker", () => {
     const l = { script: "../Training/segformer_green/golfapi_pipeline/golfapi/batch_us.py", cwd: "/real/run/state" };
     expect(blocker(l)).toBe("The recorded start command uses a relative path (script).");
   });
-  it("3: upload or delete flags, abbreviations too", () => {
-    expect(blocker({ argv: argvWith("--push-root=/x") })).toBe("This run uploads or deletes files (--push-root). Resume it from the terminal.");
-    expect(blocker({ argv: argvWith("--delete-local-after-push") })).toBe("This run uploads or deletes files (--delete-local-after-push). Resume it from the terminal.");
-    expect(blocker({ argv: argvWith("--push") })).toContain("(--push)");
-    expect(blocker({ argv: argvWith("--delete") })).toContain("uploads or deletes files (--delete)");
+  it("3: upload settings given in the terminal, and abbreviations, are refused", () => {
+    const T = (f: string) => `This run uploads with settings given in the terminal (${f}). Resume it from the terminal.`;
+    expect(blocker({ argv: argvWith("--push-root=/x") })).toBe(T("--push-root"));
+    expect(blocker({ argv: argvWith("--push") })).toBe(T("--push"));
+    expect(blocker({ argv: argvWith("--delete") })).toBe(T("--delete"));
+    expect(blocker({ argv: argvWith("--delete-local-after-push=1") })).toBe(T("--delete-local-after-push"));
   });
   it("4: not a main pass, abbreviations too", () => {
     for (const f of ["--reprocess", "--retry-sidecar", "--summary", "--repro"]) {

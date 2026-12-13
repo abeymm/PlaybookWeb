@@ -26,10 +26,14 @@ export interface RunListItem {
 /** A run of the runs answer: `canCopy` is true when its recorded start passes the launch check, so a new run may copy its settings. */
 export interface RunListEntry extends RunListItem {
   canCopy: boolean;
+  /** What the run's recorded start says about upload (bare --push-root, --delete-local-after-push); the New run boxes start with it. */
+  upload: { on: boolean; removeLocal: boolean };
 }
 
 export interface RunsResponse {
   runs: RunListEntry[];
+  /** The console's own environment has an archive root set. Only this boolean is ever sent, never the value. */
+  uploadReady: boolean;
 }
 
 export type StageState = "done" | "running" | "waiting" | "skipped" | "off" | "kept";
@@ -202,6 +206,8 @@ export type ControlAction = "stop" | "pause" | "resume" | "plan" | "start" | "re
 export interface ControlRequest {
   run: RunId;
   action: ControlAction;
+  /** "resume" only: the upload choice the page showed; the server refuses when the run's recorded start says otherwise (absent passes only for a run without upload). */
+  upload?: { on: boolean; removeLocal: boolean };
   /** Required for "start" (64 lower-case hex, the `sha` of the plan the owner confirmed); rejected for any other action. */
   sha?: string;
   /** Required for "start" (the `startedAt` of the plan: the recorded start it was built from); rejected for any other action. */
@@ -210,7 +216,7 @@ export interface ControlRequest {
   keys?: string[];
   /** Required for "rerunPlan" and "rerun": the step to start again from (one of CourseDetailResponse.rerun.stages). */
   from?: string;
-  /** Required for "rerun" (instead of sha and startedAt): the `token` of the "rerunPlan" answer for these keys and this step. */
+  /** Required for "start" (the plan answer's `token`) and for "rerun" (the "rerunPlan" answer's `token` for these keys and this step). */
   token?: string;
 }
 
@@ -248,6 +254,15 @@ export interface PlanResponse {
   rerun?: { from: string; stages: string[] };
   /** Answer of "rerunPlan": what "rerun" must send back (covers the list hash, the recorded start, the keys and the step). */
   token?: string;
+  /** Present only when the recorded start uploads: `on` and `removeLocal` come from the recorded start, `doneNotUploaded` from the driver (0 when it said nothing). */
+  upload?: PlanUpload;
+}
+
+export interface PlanUpload {
+  on: true;
+  removeLocal: boolean;
+  /** Finished courses this start skips and so does not upload. */
+  doneNotUploaded: number;
 }
 
 export interface ControlResponse {
@@ -342,6 +357,8 @@ export interface CourseRow {
   worklistClass: string | null;
   /** The newest ledger row was a "run again" from this step; else null. */
   rerunFrom: string | null;
+  /** Only for a course with a push row or a receipt: what the archive says about it (see CourseArchive). */
+  archive?: BoardArchive;
 }
 
 export interface BoardResponse {
@@ -355,6 +372,8 @@ export interface BoardResponse {
   completed: CompletedItem[];
   /** One row per course of this run, one state each (see CourseRow). */
   courses: CourseRow[];
+  /** Run totals of the upload and removal facts (see ArchiveTotals). */
+  archiveTotals: ArchiveTotals;
   generatedAt: string;
 }
 
@@ -517,8 +536,13 @@ export interface CourseDetailResponse {
   /** The final course file's time, counts and cleanup record; null when there is no readable final file. */
   final: { writtenAt: string; stale: boolean; counts: Record<string, number>; unowned: number; cleanup: FinalCleanup | null } | null;
   generatedAt: string;
-  /** "Run again…" may be offered for this course: the steps it can start from; null when it may not (additive). */
-  rerun?: { stages: string[] } | null;
+  /** "Run again…" may be offered for this course: the steps it can start from; null when it may not (additive).
+   *  `reason` is set (with empty `stages`) when the local folder is gone: the page shows it instead of the button. */
+  rerun?: { stages: string[]; reason?: string } | null;
+  /** What the archive says about this course (additive; always present from the server). */
+  archive?: CourseArchive;
+  /** The facts the batch driver saved with the newest result; null when it saved none. They survive when the local folder is removed. */
+  summary?: CourseSummary | null;
 }
 
 export interface ApiError {
@@ -549,6 +573,8 @@ export interface NewRunPlan {
   freeGiB: number | null;
   retry: boolean;
   token: string;
+  /** What the new run's start will do about upload (what the form chose). */
+  upload: { on: boolean; removeLocal: boolean };
 }
 
 export interface NewRunCreated {
@@ -557,3 +583,7 @@ export interface NewRunCreated {
   /** Only when the driver was started but its run file did not show up yet ("Still starting…"). */
   note?: string;
 }
+
+// The upload and removal types live in archiveTypes.ts; they are re-exported here so imports stay small.
+import type { ArchiveTotals, BoardArchive, CourseArchive, CourseSummary } from "./archiveTypes";
+export type { ArchiveTotals, BoardArchive, CourseArchive, CourseSummary, LocalState, PushRecord, PushResult, SummarySources, UploadState } from "./archiveTypes";

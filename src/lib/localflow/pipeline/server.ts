@@ -11,10 +11,14 @@ import os from "node:os";
 import path from "node:path";
 import { isValidCourseKey } from "@/lib/localflow/config";
 import { getReviewRoot } from "@/lib/localflow/review/paths";
+import { archiveOf, boardArchives, resetArchiveCache } from "./archiveServer";
+import { lstatOrNull } from "./lstatOrNull";
 import { attemptStartOf, buildCourseDetail, pickQc, writtenBeforeAttempt } from "./coursedetail";
 import { buildCourseRows } from "./courseRows";
 import { buildBoard, type Facts } from "./lanes";
 import { parseLedger, type LedgerRow, type ParsedLedger } from "./ledger";
+import { GONE_404 } from "./archiveText";
+import { resetSummaryNames, shownName, summaryNamesFor } from "./summaryNames";
 import { parseHoleFile } from "./holefile";
 import { parseFinalFile } from "./finalfile";
 import { parseMergedFile } from "./mergedfile";
@@ -25,7 +29,7 @@ import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
 import { holeProgress } from "./holes";
 import { rerunStagesFor } from "./control";
 import { blockerFor, controlFor, earlierProcessAlive, lockHeldBy, resetControlCaches, type ControlDeps } from "./controlFacts";
-import type { BoardResponse, BoardRun, CourseDetailResponse, FinalResponse, HoleResponse, LogResponse, MergedResponse, RunListItem } from "./types";
+import type { BoardResponse, BoardRun, CourseDetailResponse, CourseSummary, FinalResponse, HoleResponse, LogResponse, MergedResponse, RunListItem } from "./types";
 import { parseWorklist, type WorklistEntry } from "./worklist";
 import { namesFileOf, parseListNames } from "./listNames";
 
@@ -83,17 +87,12 @@ export function resetPipelineCaches(): void {
   nameCache.clear();
   courseFileCache.clear();
   resetControlCaches();
+  resetArchiveCache();
+  resetSummaryNames();
 }
 
 // ---- small fs helpers -------------------------------------------------------------------------
 
-export function lstatOrNull(p: string): fs.Stats | null {
-  try {
-    return fs.lstatSync(p);
-  } catch {
-    return null;
-  }
-}
 const isRealFile = (p: string): boolean => lstatOrNull(p)?.isFile() === true;
 const isRealDir = (p: string): boolean => lstatOrNull(p)?.isDirectory() === true;
 
@@ -256,7 +255,7 @@ function rowStamps(rows: LedgerRow[]): Map<string, string> {
   return new Map(rows.map((r) => [r.key, `${r.attempt}|${r.started}|${r.ended}|${r.status}`]));
 }
 
-/** `fallback` (names file) names only a course the run gives no name. */
+/** `fallback` (names file and saved summaries) names only a course the run gives no name. */
 function makeFacts(root: string, id: string, run: RunFile | null, markers: Marker[], wl: Map<string, WorklistEntry>, rows: LedgerRow[], fallback: Map<string, string>): (key: string) => Facts {
   const byKey = new Map(markers.map((m) => [m.key, m]));
   const stamps = rowStamps(rows);
@@ -322,16 +321,26 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
   const hide = (t: string | null): string | null => (t === null ? null : redactIds(t, ids));
   const live = driverAlive(run, c);
   const listNames = new Map([...(wl.file ? readListNames(wl.file, wl.map, ids.join("\0"), (t) => hide(t) ?? t) : new Map<string, string>())].map(([k, n]) => [k, hide(n) ?? n]));
-  const facts = makeFacts(root, id, run, markers, wl.map, ledger.rows, listNames);
+  const { byKey: archives, totals: archiveTotals } = boardArchives(root, id, ledger.rows);
+  // A saved summary names a course whose timing file is gone; it wins over the names file (which is only a fallback).
+  const ledgerStat = lstatOrNull(ledgerPath(root, id));
+  const stamp = ledgerStat === null ? null : `${ledgerStat.size}|${ledgerStat.mtimeMs}|${ids.join("\0")}`;
+  const saved = summaryNamesFor(`${root}\0${id}`, stamp, ledger.rows, hide, (key) => ownIdKnown(key, ledger, wl.map));
+  const names = new Map([...listNames, ...saved]);
+  const facts = makeFacts(root, id, run, markers, wl.map, ledger.rows, names);
   const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts });
-  const courses = buildCourseRows(b, wl.map, (key) => facts(key).name).map((x) => ({ ...x, detail: hide(x.detail), worklistClass: hide(x.worklistClass) }));
+  const courses = buildCourseRows(b, wl.map, (key) => facts(key).name).map((x) => {
+    const a = archives.get(x.key);
+    const archive = a && { upload: a.upload, local: a.local, keptForReview: a.keptForReview, removalIncomplete: a.removalIncomplete, holes: a.summary?.holes ?? null };
+    return { ...x, detail: hide(x.detail), worklistClass: hide(x.worklistClass), ...(archive && { archive }) };
+  });
   return {
     ok: true,
     board: {
       run: boardRun(root, id, run, live, wl.changed, c),
       control: controlFor(root, id, run, live, b, opts ?? {}, c.env, c.now(), !live && earlierProcessAlive(markers, opts ?? {}), !live && lockHeldBy(root, id, c)),
       counts: b.counts, eta: b.eta, pending: b.pending?.map((x) => ({ ...x, lastPriorFailureClass: hide(x.lastPriorFailureClass) })) ?? null, current: b.current,
-      completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), courses, generatedAt: new Date(c.now()).toISOString(),
+      completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), courses, archiveTotals, generatedAt: new Date(c.now()).toISOString(),
     },
   };
 }
@@ -396,6 +405,12 @@ export function loadLogTail(root: string, id: string, key: string, opts?: Server
 // ---- one hole's shapes ------------------------------------------------------------------------
 
 const NOT_READY = (): Failure => fail(404, "hole not ready");
+const REMOVED = (): Failure => fail(404, GONE_404);
+
+/** True when the course was uploaded and its local folder is gone (read on the failure path only). */
+function removedAfterUpload(root: string, id: string, key: string): boolean {
+  return archiveOf(root, id, key, readLedger(ledgerPath(root, id)).rows.filter((r) => r.key === key)).local === "removed";
+}
 
 /** Read one hole file: one lstat (plain file only), one read; the write time is that file's own mtime. */
 function readHoleFile(file: string): { value: unknown; mtimeMs: number } | null {
@@ -415,7 +430,8 @@ export function loadHole(root: string, id: string, key: string, n: number, opts?
   if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
   const file = readHoleFile(holeFilePath(root, id, key, n));
   const hole = file === null ? null : parseHoleFile(file.value, { key, hole: n, writtenAt: new Date(file.mtimeMs).toISOString() });
-  return hole === null ? NOT_READY() : { ok: true, hole };
+  if (hole !== null) return { ok: true, hole };
+  return removedAfterUpload(root, id, key) ? REMOVED() : NOT_READY();
 }
 
 // ---- the merge across holes -------------------------------------------------------------------
@@ -466,7 +482,8 @@ export function loadMerged(root: string, id: string, key: string, opts?: ServerO
   if (!isValidCourseKey(key)) return fail(400, "invalid course key");
   if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
   const merged = mergedFor(root, id, key, readMarkers(root, id).find((m) => m.key === key) ?? null, readLedger(ledgerPath(root, id)).rows.filter((r) => r.key === key));
-  return merged === null ? MERGED_NOT_READY() : { ok: true, merged };
+  if (merged !== null) return { ok: true, merged };
+  return removedAfterUpload(root, id, key) ? REMOVED() : MERGED_NOT_READY();
 }
 
 /** The final file of a course with its stale flag against the newest attempt's start (the merged rule). */
@@ -481,7 +498,8 @@ export function loadFinal(root: string, id: string, key: string, opts?: ServerOp
   if (!isValidCourseKey(key)) return fail(400, "invalid course key");
   if (!isValidRunId(id) || !listRuns(root, opts).some((r) => r.id === id)) return fail(404, "no such run");
   const final = finalFor(root, id, key, readMarkers(root, id).find((m) => m.key === key) ?? null, readLedger(ledgerPath(root, id)).rows.filter((r) => r.key === key));
-  return final === null ? FINAL_NOT_READY() : { ok: true, final };
+  if (final !== null) return { ok: true, final };
+  return removedAfterUpload(root, id, key) ? REMOVED() : FINAL_NOT_READY();
 }
 
 // ---- one course's drill-down ------------------------------------------------------------------
@@ -496,6 +514,12 @@ function hasRecord(root: string, id: string, key: string, run: RunFile | null, m
 function ownIdKnown(key: string, ledger: ParsedLedger, wl: Map<string, WorklistEntry>): boolean {
   const own = ledger.vendorIds.get(key) ?? wl.get(key)?.vendorId ?? null;
   return own !== null && own.length >= 4;
+}
+
+/** The saved summary with vendor ids hidden in its free text (name, verdict, sources). */
+function hideSummary(s: CourseSummary, hide: (t: string) => string | null): CourseSummary {
+  const h = (t: string | null): string | null => (t === null ? null : hide(t));
+  return { ...s, name: shownName(s.name, h), verdict: h(s.verdict), guardSetVersion: h(s.guardSetVersion), sources: { ...s.sources, treeSource: h(s.sources.treeSource), demSource: h(s.sources.demSource) } };
 }
 
 /** "Run again…" is offered only where a start from the page is: the same facts as the board's `startBlocked` (not live, no earlier process, lock free, start blocker null). */
@@ -520,17 +544,21 @@ export function loadCourseDetail(root: string, id: string, key: string, opts?: S
   const hide = (t: string): string => redactIds(t, ids);
   const hideOwn = ownIdKnown(key, ledger, wl) ? hide : (): string | null => null;
   const qc = pickQc(readJsonFile(qcFilePath(root, id, key)), hideOwn);
+  const own = ledger.rows.filter((r) => r.key === key);
+  const archive = archiveOf(root, id, key, own);
+  const summary = archive.summary && hideSummary(archive.summary, hideOwn); // the stricter one: withheld when the own id is unknown, like the board
   const live = driverAlive(run, c);
   const attempt = attemptFor(key, markers, ledger);
   const logFile = attempt >= 1 ? logPath(root, id, key, attempt) : null;
   const merged = mergedFor(root, id, key, markers.find((m) => m.key === key) ?? null, ledger.rows.filter((r) => r.key === key));
   const final = finalFor(root, id, key, markers.find((m) => m.key === key) ?? null, ledger.rows.filter((r) => r.key === key));
   const course = buildCourseDetail({
-    runId: id, live, run, key, name: timing?.name ?? null, state: wl.get(key)?.state ?? null, marker: markers.find((m) => m.key === key) ?? null,
+    runId: id, live, run, key, name: timing?.name ?? summary?.name ?? null, state: wl.get(key)?.state ?? null, marker: markers.find((m) => m.key === key) ?? null,
     driverAlive: live, rows: ledger.rows, timing, holeFiles: listHoles(root, id, key), qc, hasLog: logFile !== null && isRealFile(logFile),
     merge: merged === null ? null : { writtenAt: merged.writtenAt, stale: merged.stale, counts: merged.counts },
     final: final === null ? null : { writtenAt: final.writtenAt, stale: final.stale, counts: final.counts, unowned: final.unowned, cleanup: final.cleanup }, now: c.now(), redact: hideOwn,
     resumable: run !== null && blockerFor(root, id, run, opts ?? {}, c.env, c.now()) === null,
+    archive, summary, folderExists: archive.folderExists,
     rerunStages: run !== null && !live && rerunOffered(root, id, run, markers, opts, c) ? rerunStagesFor(run) : null,
   });
   return { ok: true, course };

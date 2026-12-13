@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { courseHref, coursePollMs } from "@/lib/localflow/pipeline/format";
 import { builtHoles, parseHoleParam, pickHoleToShow, stepHole } from "@/lib/localflow/pipeline/holemap";
 import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
+import RemovedCourse, { UploadLine } from "./ArchivePanel";
 import AttemptsTable from "./AttemptsTable";
 import CourseHeader, { BackLink } from "./CourseHeader";
 import CourseHole from "./CourseHole";
@@ -47,12 +48,15 @@ function Body({ detail, hole, setHole }: { detail: CourseDetailResponse; hole: n
   }, [built, n, setHole]);
   useArrowKeys(onStep);
   const running = detail.lane === "current";
+  const removed = detail.archive?.local === "removed"; // the folder is gone: no hole maps, the saved facts are shown instead
 
   return (
     <>
-      <StageStrip stages={detail.stages} showSeconds />
+      <UploadLine detail={detail} />
+      {removed && <RemovedCourse detail={detail} />}
+      {!removed && <StageStrip stages={detail.stages} showSeconds />}
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-3">
+        {!removed && <div className="flex min-w-0 flex-col gap-3">
           <HoleGrid holes={detail.holes} shown={n} onPick={setHole} />
           {running && (
             <button type="button" aria-pressed={hole === null} onClick={() => setHole(null)} className="self-start rounded-full border border-border px-2 py-0.5 text-xs aria-pressed:border-primary aria-pressed:bg-accent">
@@ -60,9 +64,9 @@ function Body({ detail, hole, setHole }: { detail: CourseDetailResponse; hole: n
             </button>
           )}
           <CourseHole runId={detail.run.id} courseKey={detail.key} attempt={detail.attempt} n={n} pollStamp={detail.generatedAt} merge={detail.merge} final={detail.final} />
-        </div>
+        </div>}
         <div className="flex min-w-0 flex-col gap-4">
-          <QcSection qc={detail.qc} built={built} onPick={setHole} />
+          {!removed && <QcSection qc={detail.qc} built={built} onPick={setHole} />}
           <AttemptsTable attempts={detail.attempts} />
           {detail.merge && <MergeTable merge={detail.merge} />}
           {detail.final && <FinalTable final={detail.final} />}

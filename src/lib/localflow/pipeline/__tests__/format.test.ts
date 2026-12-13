@@ -9,6 +9,7 @@ import {
   fastUntilFor,
   pendingChip,
   resumeLocked,
+  resumeRequest,
   attemptLabel,
   completedBucket,
   completedLabel,
@@ -17,6 +18,7 @@ import {
   pendingPriorNote,
   phaseLabel,
   resumeButtonLabel,
+  resumeDialogLabels,
   RESUME_FAST_MS,
   coursePollMs,
   courseHref,
@@ -311,6 +313,10 @@ describe("run phase helpers", () => {
     expect(phaseLabel("unknown")).toBe("");
     expect(phaseLabel("something else" as never)).toBe("");
   });
+  it("resumeDialogLabels follow the clicked control", () => {
+    expect(resumeDialogLabels({ phase: "finished", canResume: true, unfinished: 1 })).toEqual({ title: "Retry 1 unfinished?", confirm: "Retry" });
+    expect(resumeDialogLabels({ phase: "paused", canResume: true, unfinished: 7 })).toEqual({ title: "Resume this run?", confirm: "Resume" });
+  });
   it("resumeButtonLabel", () => {
     expect(resumeButtonLabel({ phase: "paused", canResume: true, unfinished: 7 })).toBe("Resume (7 left)");
     expect(resumeButtonLabel({ phase: "finished", canResume: true, unfinished: 3 })).toBe("Retry 3 unfinished");
@@ -409,5 +415,15 @@ describe("pause helpers", () => {
   });
   it("pollMs is fast while pausing", () => {
     expect(pollMs({ run: { live: false }, current: [], control: { phase: "pausing" } } as never)).toBe(2000);
+  });
+});
+
+describe("resumeRequest", () => {
+  it("is null while the upload fact is unknown, so Resume cannot fire", () => {
+    expect(resumeRequest("grp/a", undefined)).toBeNull();
+  });
+  it("carries exactly the upload choice the page showed", () => {
+    expect(resumeRequest("grp/a", { on: false, removeLocal: false })).toEqual({ run: "grp/a", action: "resume", upload: { on: false, removeLocal: false } });
+    expect(resumeRequest("grp/a", { on: true, removeLocal: true })).toEqual({ run: "grp/a", action: "resume", upload: { on: true, removeLocal: true } });
   });
 });

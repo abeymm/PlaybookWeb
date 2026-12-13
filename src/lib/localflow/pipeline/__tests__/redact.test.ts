@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { redactIds, safeToken } from "../redact";
+import { redactIds, redactValues, safeToken } from "../redact";
 
 describe("redactIds", () => {
   it("replaces every occurrence", () => {
@@ -34,5 +34,19 @@ describe("safeToken", () => {
     expect(safeToken("a".repeat(64))).toBe("a".repeat(64));
     expect(safeToken("a1234")).toBe("a1234");
     expect(safeToken("a12345")).toBeNull();
+  });
+});
+
+describe("redactValues: short values are matched as whole tokens only", () => {
+  it("a value of 4 or more characters is hidden anywhere", () => {
+    expect(redactValues("see golf-archive-2 now", ["golf-archive"])).toBe("see <id hidden>-2 now");
+  });
+  it("a value of 1 to 3 characters is hidden only as a whole token", () => {
+    const text = "pb1 failed; me: cannot reach (pb1) for me.me; message from name, some pb12, ab-pb1";
+    expect(redactValues(text, ["pb1", "me"])).toBe("<id hidden> failed; <id hidden>: cannot reach (<id hidden>) for <id hidden>.<id hidden>; message from name, some pb12, ab-<id hidden>");
+  });
+  it("longest first, empty values ignored, regex characters are plain text", () => {
+    expect(redactValues("s3://pb1/ab/x and pb1", ["pb1", "s3://pb1/ab/x", "", "a.c"])).toBe("<id hidden> and <id hidden>");
+    expect(redactValues("abc a.c", ["a.c"])).toBe("abc <id hidden>");
   });
 });

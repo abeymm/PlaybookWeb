@@ -54,7 +54,12 @@ function classCounts(v: unknown): Record<string, number> | undefined {
 
 /** `generator.relevance` when every number is well formed; else null. */
 function cleanupOf(generator: unknown): FinalCleanup | null {
-  const r = isObj(generator) && isObj(generator.relevance) ? generator.relevance : null;
+  return cleanupOfRelevance(isObj(generator) ? generator.relevance : null);
+}
+
+/** A cleanup record (the final file's `generator.relevance`, or the same shape in a ledger summary) when every number is well formed; else null. */
+export function cleanupOfRelevance(raw: unknown): FinalCleanup | null {
+  const r = isObj(raw) ? raw : null;
   if (r === null || typeof r.limitM !== "number" || !Number.isFinite(r.limitM) || r.limitM < 0 || !count(r.treesCut) || !count(r.lines) || !isObj(r.dropped)) return null;
   const entries = Object.entries(r.dropped);
   if (!entries.every((e): e is [string, number] => count(e[1]))) return null;

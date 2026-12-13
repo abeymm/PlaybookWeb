@@ -1,6 +1,7 @@
 // rerunText.ts — pure: the fixed words of the "Run again" dialog, and the fixed page texts for a driver refusal.
 // A refusal line of the driver (`batch_us refused: <reason>`) is never passed on: the reason picks one of these sentences.
 
+import { MISSING_REASON } from "./archiveText";
 import type { PlanResponse } from "./types";
 
 export const RERUN_INTRO = "This step and every later step run again. Earlier steps keep their results. No model work is done: saved model results are reused. The last finished result is kept as a safety copy.";
@@ -35,6 +36,13 @@ const REFUSALS = new Map<string, string>([
 ]);
 
 const REFUSAL_LINE = /^batch_us refused: ?(.*)$/;
+/** The driver's refusal for course files that are not on this machine: `batch_us refused: the local files of N course(s) are not on this machine (...): <keys>`.
+ *  Matched on its start only; the rest (the reason words, the key list) is never shown: the answer is the fixed sentence. */
+const FOLDERS_GONE_LINE = /^batch_us refused: the local files of /;
+
+/** The driver's refusal of upload with a fetch-only pass (`--stages seed`): `batch_us refused: --push-root is not possible with a fetch-only pass (...): ...`. Matched on its start only. */
+const FETCH_ONLY_LINE = /^batch_us refused: --push-root is not possible with a fetch-only pass/;
+export const FETCH_ONLY_REASON = "This run only fetches source files, so it cannot upload. Start it without upload.";
 
 /** The fixed page text for the first line of driver output that is a known refusal reason (exact match, with or without the `batch_us refused: ` prefix).
  *  An unknown `batch_us refused:` line gives the generic text when `generic`, else null; no such line gives null. */
@@ -42,12 +50,20 @@ export function driverRefusalText(output: string, generic = true): string | null
   let unknown = false;
   for (const raw of output.split("\n")) {
     const line = raw.trim();
+    if (FOLDERS_GONE_LINE.test(line)) return MISSING_REASON;
+    if (FETCH_ONLY_LINE.test(line)) return FETCH_ONLY_REASON;
     const m = REFUSAL_LINE.exec(line);
     const known = REFUSALS.get(m === null ? line : m[1]);
     if (known !== undefined) return known;
     if (m !== null) unknown = true;
   }
   return unknown && generic ? RERUN_GENERIC_REFUSAL : null;
+}
+
+/** The one line a run-again check shows when the run uploads; null when it does not. */
+export function rerunUploadLine(u: PlanResponse["upload"]): string | null {
+  if (u === undefined) return null;
+  return `This run uploads: the course is uploaded again when it finishes.${u.removeLocal ? " Its local files are then removed unless it needs review." : ""}`;
 }
 
 /** "Steps that will run: a, b, c"; null when the answer names no step. */

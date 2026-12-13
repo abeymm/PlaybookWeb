@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { templateUsable } from "@/lib/localflow/pipeline/newRunServer";
+import { templateUpload, templateUsable, uploadReady } from "@/lib/localflow/pipeline/newRunServer";
 import { listRuns } from "@/lib/localflow/pipeline/server";
 import type { RunsResponse } from "@/lib/localflow/pipeline/types";
 import { gate } from "../../_shared";
@@ -14,6 +14,9 @@ export async function GET(req: Request) {
   if (blocked) return blocked;
   const r = runsRootOr503();
   if ("response" in r) return r.response;
-  const body: RunsResponse = { runs: listRuns(r.root).map((x) => ({ ...x, canCopy: x.hasRunFile && templateUsable(r.root, x.id) })) };
+  const body: RunsResponse = {
+    runs: listRuns(r.root).map((x) => ({ ...x, canCopy: x.hasRunFile && templateUsable(r.root, x.id), upload: templateUpload(r.root, x.id) })),
+    uploadReady: uploadReady(),
+  };
   return NextResponse.json(body, { headers: { "cache-control": "no-store" } });
 }

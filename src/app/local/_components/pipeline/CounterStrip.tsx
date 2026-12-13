@@ -1,5 +1,6 @@
 // CounterStrip — the numbers, plus the notes line.
 
+import { totalsLine } from "@/lib/localflow/pipeline/archiveText";
 import { formatDuration } from "@/lib/localflow/pipeline/format";
 import type { BoardResponse } from "@/lib/localflow/pipeline/types";
 
@@ -25,6 +26,7 @@ export function boardNotes(board: BoardResponse): string[] {
 export default function CounterStrip({ board }: { board: BoardResponse }) {
   const c = board.counts;
   const notes = boardNotes(board);
+  const uploads = totalsLine(board.archiveTotals);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
@@ -39,6 +41,7 @@ export default function CounterStrip({ board }: { board: BoardResponse }) {
         <Counter label="Average per course" value={formatDuration(board.eta.meanOkSeconds)} />
         <Counter label="Time left (estimate)" value={formatDuration(board.eta.remainingSeconds)} />
       </div>
+      {uploads && <p className="text-xs text-muted-foreground">{uploads}</p>}
       {notes.map((n) => (
         <p key={n} className="text-xs text-amber-700 dark:text-amber-300">{n}</p>
       ))}

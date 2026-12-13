@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { PlanRequest, PlanResult, SpawnHandle, SpawnRequest } from "../controlFacts";
 import { ADD_UNUSABLE, LIST_EXISTS, NO_TEMPLATE, newRunToken, NOT_EMPTY, ROOT_LINKED, STALE_CHECK, STILL_STARTING, TOO_OLD, TOOL_FAILED } from "../newRun";
-import { createNewRun, planNewRun, templateUsable } from "../newRunServer";
+import { createNewRun, planNewRun, templateUpload, templateUsable, uploadReady } from "../newRunServer";
 import { listRuns, resetPipelineCaches, type ServerOpts } from "../server";
 import { K1, makeRun, runFileJson, tempRoot, ledgerRow } from "./helpers";
 
@@ -88,7 +88,7 @@ beforeEach(() => {
   setup();
 });
 
-const input = (over: Record<string, unknown> = {}) => ({ template: TEMPLATE, name: "new1", folder: "grp", workers: 4, ...over }) as { template: string; name: string; folder: string; workers: number };
+const input = (over: Record<string, unknown> = {}) => ({ template: TEMPLATE, name: "new1", folder: "grp", workers: 4, upload: false, removeLocal: false, ...over }) as { template: string; name: string; folder: string; workers: number; upload: boolean; removeLocal: boolean };
 const plan = (over: Record<string, unknown> = {}, o: ServerOpts = opts()) => planNewRun(root, input(over), o);
 const okPlan = (over: Record<string, unknown> = {}) => {
   const p = plan(over);
@@ -109,7 +109,7 @@ describe("planNewRun", () => {
     const p = okPlan();
     expect(p).toEqual({
       ok: true, run: "grp/new1", steps: ["seed", "generate"], workers: 4, timeoutMin: 45, pictureYear: "2022", notCopied: ["limit"],
-      freeGiB: expect.any(Number), retry: false, token: newRunToken(TEMPLATE, T_STARTED, JSON.parse(JSON.stringify(readLaunch())), "grp/new1", 4),
+      freeGiB: expect.any(Number), retry: false, upload: { on: false, removeLocal: false }, token: newRunToken(TEMPLATE, T_STARTED, JSON.parse(JSON.stringify(readLaunch())), "grp/new1", 4, false, false),
     });
   });
   it("no folder: the id is the name", () => expect(okPlan({ folder: "" }).run).toBe("new1"));
@@ -132,7 +132,7 @@ describe("planNewRun", () => {
   it("a template that is not listed: 404", () => expect(plan({ template: "grp/none" })).toMatchObject({ ok: false, status: 404 }));
   it("a template whose record fails the launch check gets the fixed sentence", () => {
     setup((p) => ({ argv: ["--out-root", p.out, "--push-root=/x"] }));
-    expect(plan()).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("uploads or deletes files"), detail: null });
+    expect(plan()).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("uploads with settings given in the terminal"), detail: null });
     makeRun(root, "grp/old", { run: runFileJson({ host: "test-host", pid: 1, toRun: [K1] }) });
     resetPipelineCaches();
     expect(plan({ template: "grp/old" })).toMatchObject({ ok: false, status: 409, error: NO_TEMPLATE });
@@ -486,5 +486,92 @@ describe("createNewRun", () => {
     await create();
     const after = new Set(tree(base));
     for (const p of before) expect(after.has(p), p).toBe(true);
+  });
+});
+
+describe("new run with upload", () => {
+  const ROOT_MARK = "s3://MARKBUCKET-9f3a/MARKPREFIX-77b";
+  const upEnv = (over: Record<string, string> = {}): Record<string, string> => ({ PATH: "/usr/bin", PLAYBOOK_PUSH_ROOT: ROOT_MARK, PLAYBOOK_PUSH_STORAGE_CLASS: "STANDARD", ...over });
+  const withEnv = (env: Record<string, string>): ServerOpts => opts({ env });
+  const driverPart = (args: string[]): string[] => args.slice(0, args.indexOf("--"));
+
+  it("the plan says what the form chose, and the token binds both choices", () => {
+    const o = withEnv(upEnv());
+    const a = planNewRun(root, input({ upload: true }), o);
+    const b = planNewRun(root, input({ upload: true, removeLocal: true }), o);
+    const c = planNewRun(root, input(), o);
+    if (!a.ok || !b.ok || !c.ok) throw new Error("plan refused");
+    expect(a.plan.upload).toEqual({ on: true, removeLocal: false });
+    expect(b.plan.upload).toEqual({ on: true, removeLocal: true });
+    expect(c.plan.upload).toEqual({ on: false, removeLocal: false });
+    expect(new Set([a.plan.token, b.plan.token, c.plan.token]).size).toBe(3);
+  });
+  it("a check made with one choice cannot create a run with another", async () => {
+    const o = withEnv(upEnv());
+    const a = planNewRun(root, input({ upload: true }), o);
+    if (!a.ok) throw new Error("plan refused");
+    expect(await createNewRun(root, { ...input({ upload: true, removeLocal: true }), token: a.plan.token }, o)).toMatchObject({ ok: false, status: 409, error: STALE_CHECK });
+    expect(await createNewRun(root, { ...input({ upload: false }), token: a.plan.token }, o)).toMatchObject({ ok: false, status: 409, error: STALE_CHECK });
+    expect(spawns).toHaveLength(0);
+    expect(toolCalls).toHaveLength(0);
+  });
+  it("removing local files without the upload is a 400", () => {
+    expect(planNewRun(root, input({ removeLocal: true }), withEnv(upEnv()))).toMatchObject({ ok: false, status: 400, error: "This start removes local files without an upload." });
+  });
+  it("upload chosen but the console has no root: 409 with the fixed sentence, plan and create", async () => {
+    const o = withEnv({ PATH: "/usr/bin" });
+    const s = "This run uploads finished courses, and upload is not set up on this console. Set PLAYBOOK_PUSH_ROOT where the console is started.";
+    expect(planNewRun(root, input({ upload: true }), o)).toMatchObject({ ok: false, status: 409, error: s });
+    expect(await createNewRun(root, { ...input({ upload: true }), token: "a".repeat(64) }, o)).toMatchObject({ ok: false, status: 409, error: s });
+    expect(spawns).toHaveLength(0);
+  });
+  it("create starts the driver with the bare flags before the separator and the root in its environment only", async () => {
+    const o = withEnv(upEnv());
+    const r = await createNewRun(root, { ...input({ upload: true, removeLocal: true }), token: (planNewRun(root, input({ upload: true, removeLocal: true }), o) as { plan: { token: string } }).plan.token }, o);
+    expect(r).toMatchObject({ ok: true });
+    const head = driverPart(spawns[0].args);
+    expect(head).toEqual(expect.arrayContaining(["--push-root", "--delete-local-after-push"]));
+    expect(spawns[0].args).not.toContain(ROOT_MARK);
+    expect(spawns[0].options.env).toMatchObject({ PLAYBOOK_PUSH_ROOT: ROOT_MARK, PLAYBOOK_PUSH_STORAGE_CLASS: "STANDARD" });
+    expect(JSON.stringify(r)).not.toContain("MARK");
+  });
+  it("without upload the driver gets no root even when the console has one, and the template's own flags do not carry over", async () => {
+    const o = withEnv(upEnv());
+    const r = await createNewRun(root, { ...input(), token: (planNewRun(root, input(), o) as { plan: { token: string } }).plan.token }, o);
+    expect(r).toMatchObject({ ok: true });
+    expect(spawns[0].args).not.toContain("--push-root");
+    expect(spawns[0].options.env.PLAYBOOK_PUSH_ROOT).toBeUndefined();
+    expect(spawns[0].options.env.PLAYBOOK_PUSH_STORAGE_CLASS).toBeUndefined();
+  });
+  it("the work list tool child never gets the root", async () => {
+    const o = withEnv(upEnv());
+    await createNewRun(root, { ...input({ upload: true }), token: (planNewRun(root, input({ upload: true }), o) as { plan: { token: string } }).plan.token }, o);
+    expect(toolCalls).toHaveLength(1);
+    expect(toolCalls[0].options.env.PLAYBOOK_PUSH_ROOT).toBeUndefined();
+    expect(toolCalls[0].options.env.PLAYBOOK_PUSH_STORAGE_CLASS).toBeUndefined();
+  });
+  it("a template that itself uploads is a valid source, also when the console has no root: the form decides the upload", async () => {
+    setup((p) => ({ argv: ["--out-root", p.out, "--worklist", p.wl, "--db-dir", p.db, "--stages", "seed", "--push-root", "--delete-local-after-push"] }));
+    expect(templateUsable(root, TEMPLATE, withEnv(upEnv()))).toBe(true);
+    expect(templateUpload(root, TEMPLATE)).toEqual({ on: true, removeLocal: true });
+    resetPipelineCaches();
+    const bare = withEnv({ PATH: "/usr/bin" });
+    expect(templateUsable(root, TEMPLATE, bare)).toBe(true);
+    const p = planNewRun(root, input(), bare);
+    expect(p).toMatchObject({ ok: true, plan: { upload: { on: false, removeLocal: false } } });
+    const made = await createNewRun(root, { ...input(), token: p.ok ? p.plan.token : "" }, bare);
+    expect(made).toMatchObject({ ok: true });
+    expect(spawns[0].args).not.toContain("--push-root");
+    expect(planNewRun(root, input({ upload: true, name: "other2" }), bare)).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("upload is not set up on this console") });
+  });
+  it("a template that is otherwise broken is still refused without the root", () => {
+    setup((p) => ({ argv: ["--out-root", p.out, "--push-root", "--workers", "99"] }));
+    expect(templateUsable(root, TEMPLATE, withEnv({ PATH: "/usr/bin" }))).toBe(false);
+  });
+  it("templateUpload is off for a plain template, and uploadReady is only a boolean", () => {
+    expect(templateUpload(root, TEMPLATE)).toEqual({ on: false, removeLocal: false });
+    expect(uploadReady(withEnv(upEnv()))).toBe(true);
+    expect(uploadReady(withEnv({ PATH: "/x", PLAYBOOK_PUSH_ROOT: "" }))).toBe(false);
+    expect(uploadReady(withEnv({ PATH: "/x" }))).toBe(false);
   });
 });

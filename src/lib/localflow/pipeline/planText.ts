@@ -1,6 +1,7 @@
 // planText.ts — pure: the plain sentences of the "Run the list" dialog.
 
-import type { PlanResponse } from "./types";
+import { uploadOnLine } from "./archiveText";
+import type { PlanResponse, PlanUpload } from "./types";
 
 export const NOTHING_TO_RUN = "Nothing to run. Every course in the list is done or skipped.";
 
@@ -12,6 +13,16 @@ export const nothingText = (p: PlanResponse): string => (p.rows - p.inScope > 0 
 /** "Start 1 course" / "Start 12 courses". */
 export const startLabel = (n: number): string => `Start ${n} ${n === 1 ? "course" : "courses"}`;
 
+/** The upload lines of a plan (empty when the start does not upload). */
+export function uploadLines(u: PlanUpload | undefined): string[] {
+  if (u === undefined) return [];
+  const n = u.doneNotUploaded;
+  return [
+    uploadOnLine(u.removeLocal),
+    ...(n > 0 ? [n === 1 ? "1 finished course was not uploaded. This start will not upload it." : `${n} finished courses were not uploaded. This start will not upload them.`] : []),
+  ];
+}
+
 /** The summary sentences; the optional ones appear only when their number is not zero. */
 export function planSummary(p: PlanResponse): string[] {
   const { fresh, failedBefore, cutOff } = p.counts;
@@ -21,7 +32,7 @@ export function planSummary(p: PlanResponse): string[] {
   if (p.skipped > 0) lines.push(`Skipped (cannot run): ${p.skipped}`);
   if (p.beyondLimit > 0) lines.push(`Held back by the run's limit: ${p.beyondLimit}`);
   if (p.rows - p.inScope > 0) lines.push(`Outside the run's shard filter: ${p.rows - p.inScope}`);
-  return lines;
+  return [...lines, ...uploadLines(p.upload)];
 }
 
 export const SETTINGS_NOTE = "Settings are the ones of this run's last start.";

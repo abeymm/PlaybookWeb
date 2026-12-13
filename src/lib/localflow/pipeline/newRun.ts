@@ -3,7 +3,7 @@
 // Sentences name a rule and never carry a value, a path or an id.
 
 import crypto from "node:crypto";
-import { DRIVER_VALUE, parseLaunchArgv, STAGES, VALUE_RULES } from "./control";
+import { DRIVER_VALUE, parseLaunchArgv, REMOVE_WITHOUT_UPLOAD, STAGES, VALUE_RULES } from "./control";
 import { isValidRunId } from "./paths";
 import type { LaunchRecord, RunFile } from "./runfile";
 import { oneObject } from "./worklistTool";
@@ -46,16 +46,22 @@ export interface NewRunValues {
   outRoot: string;
   worklist: string;
   workers: number;
+  /** The form's choice: a bare --push-root. Whatever the template had, the new argv carries exactly this. */
+  upload: boolean;
+  /** The form's choice: --delete-local-after-push (needs `upload`). */
+  removeLocal: boolean;
 }
 
-const DROPPED = new Set(["--limit", "--shards"]);
+const DROPPED = new Set(["--limit", "--shards", "--push-root", "--delete-local-after-push"]);
 
 /**
- * The template's recorded start with `--out-root`, `--worklist` and `--workers` set and `--limit` and `--shards` removed.
+ * The template's recorded start with `--out-root`, `--worklist` and `--workers` set, `--limit` and `--shards` removed, and the upload flags
+ * (bare `--push-root`, `--delete-local-after-push`) replaced by exactly what the form chose.
  * The argv is checked by the launch parser first (its sentence comes back for a start it refuses); a flag the template lacks is added
  * to the driver part. Everything else, including the part after `--`, is copied untouched.
  */
 export function composeLaunch(l: LaunchRecord, to: NewRunValues): LaunchRecord | string {
+  if (to.removeLocal && !to.upload) return REMOVE_WITHOUT_UPLOAD;
   const parsed = parseLaunchArgv(l.argv);
   if (typeof parsed === "string") return parsed;
   const cut = l.argv.indexOf("--");
@@ -85,6 +91,8 @@ export function composeLaunch(l: LaunchRecord, to: NewRunValues): LaunchRecord |
     }
   }
   for (const [name, v] of set) if (!done.has(name)) out.push(name, v);
+  if (to.upload) out.push("--push-root");
+  if (to.removeLocal) out.push("--delete-local-after-push");
   return { ...l, argv: [...out, ...(cut < 0 ? [] : l.argv.slice(cut))], env: { ...l.env }, secretEnv: [...l.secretEnv] };
 }
 
@@ -101,9 +109,10 @@ function canonical(v: unknown): string {
 
 const sha256 = (text: string): string => crypto.createHash("sha256").update(text).digest("hex");
 
-/** What a check confirms: SHA-256 hex over the template run id, its `startedAt`, the hash of its parsed start, the new run id and the workers. */
-export function newRunToken(templateId: string, startedAt: string, launch: LaunchRecord, newId: string, workers: number): string {
-  return sha256(JSON.stringify([templateId, startedAt, sha256(canonical(launch)), newId, workers]));
+/** What a check confirms: SHA-256 hex over the template run id, its `startedAt`, the hash of its parsed start, the new run id, the workers
+ *  and the two upload choices (a check made with one choice cannot create a run with another). */
+export function newRunToken(templateId: string, startedAt: string, launch: LaunchRecord, newId: string, workers: number, upload: boolean, removeLocal: boolean): string {
+  return sha256(JSON.stringify([templateId, startedAt, sha256(canonical(launch)), newId, workers, upload, removeLocal]));
 }
 
 // ---- plain facts of the template ----------------------------------------------------------------

@@ -1,13 +1,14 @@
 // coursedetail.ts — pure: everything the course drill-down page shows, assembled from facts already read from disk.
 // Picked fields only; nothing read from disk is spread or passed through. Free text goes through the `redact` callbacks.
 
+import { MISSING_REASON, rerunBlockReason } from "./archive";
 import { buildBoard, isInterrupted, startedAtOrAfter } from "./lanes";
 import { holeProgress, writtenDuringAttempt } from "./holes";
 import type { LedgerRow } from "./ledger";
 import { safeToken } from "./redact";
 import type { Marker, RunFile } from "./runfile";
 import { stageCells, type Timing } from "./stages";
-import type { AttemptRow, CourseDetailResponse, CourseQc, HoleProgress, QcFindingRow, StageCell } from "./types";
+import type { AttemptRow, CourseArchive, CourseDetailResponse, CourseSummary, CourseQc, HoleProgress, QcFindingRow, StageCell } from "./types";
 
 const MAX_FINDINGS = 200;
 const MAX_EVIDENCE = 300;
@@ -120,6 +121,12 @@ export interface CourseFacts {
   now: number;
   /** The steps a "run again" may start from when the page may offer it (start from the page is possible); null or absent when not. */
   rerunStages?: string[] | null;
+  /** The course folder exists on this Mac (one lstat); false: no run again is offered. Absent: not checked. */
+  folderExists?: boolean;
+  /** What the archive says about the course (extra fields are not copied). Absent: the response has no archive block. */
+  archive?: CourseArchive | null;
+  /** The saved summary (vendor ids already hidden); null or absent when none. */
+  summary?: CourseSummary | null;
   /** Hides vendor ids in `failureClass` text that is not a plain token; returns null to withhold (own id unknown). */
   redact: (text: string) => string | null;
 }
@@ -173,6 +180,19 @@ function rerunOf(f: CourseFacts, lane: CourseDetailResponse["lane"], newest: Att
   return f.rerunStages && f.rerunStages.length > 0 && lane === "completed" && settled ? { stages: f.rerunStages } : null;
 }
 
+const pickArchive = (a: CourseArchive): CourseArchive => ({
+  upload: a.upload, local: a.local, keptForReview: a.keptForReview, removalAsked: a.removalAsked, removalIncomplete: a.removalIncomplete,
+  files: a.files, bytes: a.bytes, storageClass: a.storageClass, pushedAt: a.pushedAt,
+});
+
+/** The run again offer; with the local folder gone (a course with a result) it is empty and carries the reason. */
+function rerunFor(f: CourseFacts, lane: CourseDetailResponse["lane"], newest: AttemptRow | undefined): CourseDetailResponse["rerun"] {
+  const reason = f.archive ? rerunBlockReason(f.archive.local) : null;
+  if (reason !== null) return { stages: [], reason };
+  // A course that has a result but no folder on this Mac cannot be run again, whatever the run allows.
+  return f.folderExists === false && lane === "completed" ? { stages: [], reason: MISSING_REASON } : rerunOf(f, lane, newest);
+}
+
 /** Assemble the drill-down response from facts already read. The lane rule is the board's (`buildBoard`). */
 export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
   const rows = f.rows.filter((r) => r.key === f.key);
@@ -184,6 +204,7 @@ export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
     run: { id: f.runId, live: f.live, hasRunFile: f.run !== null, resumable: f.resumable }, key: f.key, name: f.name, state: f.state, lane, stalled,
     attempt: f.marker ? f.marker.attempt : headerAttempt(attempts[0]), runningSince: f.marker?.started ?? null, attempts,
     stages: stageStrip(f, attemptStart, rows[rows.length - 1]), holes: holeProgress(f.holeFiles, startMs, f.timing?.holes ?? null), qc: f.qc,
-    hasLog: f.hasLog, merge: f.merge, final: f.final, generatedAt: new Date(f.now).toISOString(), rerun: rerunOf(f, lane, attempts[0]),
+    hasLog: f.hasLog, merge: f.merge, final: f.final, generatedAt: new Date(f.now).toISOString(), rerun: rerunFor(f, lane, attempts[0]),
+    ...(f.archive ? { archive: pickArchive(f.archive), summary: f.summary ?? null } : {}),
   };
 }

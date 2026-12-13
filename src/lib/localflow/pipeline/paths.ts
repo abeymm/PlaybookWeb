@@ -2,6 +2,7 @@
 //
 //   <root>/<id>/state/run.json | ledger.jsonl | running/<key>.json     (id = 1 or 2 folder names)
 //   <root>/<id>/logs/<key>.attempt<N>.log
+//   <root>/<id>/state/push/<key>.json                                  (the upload receipt, written only after a verified upload)
 //   <root>/<id>/runs/<key>/timing.json | qc.json | course_nosam.json | cache/<key>.json | holes/NN.json   (NN = two digits, hole 1..99)
 // Path building only (the server decides what is read or written). The browser never sends a folder path, only an id the server listed.
 
@@ -47,6 +48,13 @@ export function runDir(root: string, id: string): string {
 export const stateDir = (root: string, id: string): string => path.join(runDir(root, id), "state");
 export const runFilePath = (root: string, id: string): string => path.join(stateDir(root, id), "run.json");
 export const ledgerPath = (root: string, id: string): string => path.join(stateDir(root, id), "ledger.jsonl");
+/** `<run>/state/push`: the folder of upload receipts. */
+export const pushDir = (root: string, id: string): string => path.join(stateDir(root, id), "push");
+/** `<run>/state/push/<key>.json`: one course's upload receipt. */
+export function receiptPath(root: string, id: string, key: string): string {
+  assertKey(key);
+  return path.join(pushDir(root, id), `${key}.json`);
+}
 export const runningDir = (root: string, id: string): string => path.join(stateDir(root, id), "running");
 export function markerPath(root: string, id: string, key: string): string {
   assertKey(key);

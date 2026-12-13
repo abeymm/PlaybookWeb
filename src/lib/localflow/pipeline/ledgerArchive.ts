@@ -1,0 +1,81 @@
+// ledgerArchive.ts — pure: the two optional objects a batch driver writes on a ledger row, `summary` and `push`, as bounded typed values.
+// HOSTILE data: every field is optional and checked on its own; a wrong type or a bad number becomes null (or an empty map).
+// The push `error` text is never read: it may hold a bucket name or a path.
+
+import { cleanupOfRelevance } from "./finalfile";
+import { cleanNameTo, isObj } from "./plan";
+import { LONG_DIGIT_RUN, safeToken } from "./redact";
+import type { CourseSummary, PushRecord, PushResult, SummarySources } from "./types";
+
+export const PUSH_RESULTS: ReadonlySet<string> = new Set<PushResult>([
+  "ok", "dry-run", "upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "skipped-no-verdict",
+]);
+const MAX_MAP = 100;
+/** The name is kept longer than it is shown: the server hides vendor ids first and then cuts it to the display length (a cut must not leave a piece of an id). */
+export const RAW_NAME_CHARS = 500;
+/** A safe whole number of at least 0; else null. */
+export const nonNeg = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9 _.:+-]*$/;
+
+/** A short plain label (letters, digits, space and _ . : + -), at most `max` characters, no run of 5 or more digits; else null. */
+export function label(v: unknown, max: number): string | null {
+  return typeof v === "string" && v.length <= max && LABEL.test(v) && !LONG_DIGIT_RUN.test(v) ? v : null;
+}
+
+const SENTENCE = /^[A-Za-z0-9][A-Za-z0-9 _.:+,()-]*$/;
+const SOURCE_MAX = 160;
+
+/** A plain source sentence (a label that may also hold , ( )), at most 160 characters, no run of 5 or more digits; else null. */
+function sourceLabel(v: unknown): string | null {
+  return typeof v === "string" && v.length <= SOURCE_MAX && SENTENCE.test(v) && !LONG_DIGIT_RUN.test(v) ? v : null;
+}
+
+/** A map of plain tokens to non-negative integers; keys or values that fail are skipped; at most 100 entries. */
+function countMap(v: unknown): Record<string, number> {
+  if (!isObj(v)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(v)) {
+    const c = nonNeg(n);
+    if (safeToken(k) === null || c === null) continue;
+    out[k] = c;
+    if (Object.keys(out).length >= MAX_MAP) break;
+  }
+  return out;
+}
+
+const year = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1900 && v <= 2200 ? v : null);
+const holeCount = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 99 ? v : null);
+
+function sourcesOf(v: unknown): SummarySources {
+  const o = isObj(v) ? v : {};
+  return { naipYear: year(o.naipYear), lidarYear: year(o.lidarYear), cutoutYear: year(o.cutoutYear), treeSource: sourceLabel(o.treeSource), demSource: sourceLabel(o.demSource) };
+}
+
+/** True when a summary carries nothing to show. */
+export function summaryIsEmpty(s: CourseSummary): boolean {
+  return s.name === null && s.holes === null && s.verdict === null && s.relevance === null && s.folderBytes === null
+    && Object.keys(s.perTier).length === 0 && Object.keys(s.perCode).length === 0 && Object.keys(s.featureCounts).length === 0
+    && Object.values(s.sources).every((x) => x === null);
+}
+
+/** The ledger row's `summary`, or null when it is not an object. */
+export function parseSummary(v: unknown): CourseSummary | null {
+  if (!isObj(v)) return null;
+  const name = cleanNameTo(v.name, RAW_NAME_CHARS);
+  return {
+    name: typeof name === "string" ? name : null, holes: holeCount(v.holes), holeFiles: nonNeg(v.holeFiles), verdict: label(v.verdict, 40),
+    guardSetVersion: label(typeof v.guardSetVersion === "number" ? String(v.guardSetVersion) : v.guardSetVersion, 40), perTier: countMap(v.perTier), perCode: countMap(v.perCode),
+    needsReview: typeof v.needsReview === "boolean" ? v.needsReview : null, openItems: nonNeg(v.openItems), sources: sourcesOf(v.sources),
+    relevance: cleanupOfRelevance(v.relevance), featureCounts: countMap(v.featureCounts), folderBytes: nonNeg(v.folderBytes), folderFiles: nonNeg(v.folderFiles),
+  };
+}
+
+/** The ledger row's `push`, or null when it is not an object or its `result` is not a known value. */
+export function parsePush(v: unknown): PushRecord | null {
+  if (!isObj(v) || typeof v.result !== "string" || !PUSH_RESULTS.has(v.result)) return null;
+  return {
+    result: v.result as PushResult, files: nonNeg(v.files), bytes: nonNeg(v.bytes), storageClass: safeToken(v.storageClass),
+    seconds: typeof v.seconds === "number" && Number.isFinite(v.seconds) && v.seconds >= 0 ? v.seconds : null,
+    keptForReview: v.keptForReview === true, removeLocal: v.removeLocal === true,
+  };
+}

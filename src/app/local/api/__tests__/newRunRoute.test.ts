@@ -50,9 +50,21 @@ describe("the newrun route", () => {
     const bodies: unknown[] = [
       "not json", "[]", "null", {}, plan({ action: "kill" }), plan({ action: undefined }), plan({ template: "../x" }), plan({ template: 5 }), plan({ template: undefined }),
       plan({ name: 5 }), plan({ name: undefined }), plan({ folder: 5 }), plan({ folder: undefined }), plan({ workers: "2" }), plan({ workers: undefined }), plan({ workers: 1.5 }),
+      plan({ upload: "yes" }), plan({ upload: 1 }), plan({ upload: null }), plan({ removeLocal: "no" }), plan({ removeLocal: 0 }), plan({ removeLocal: [] }),
+      create({ upload: "true" }), create({ removeLocal: null }),
       plan({ extra: 1 }), plan({ token: TOKEN }), create({ token: undefined }), create({ token: "short" }), create({ token: "A".repeat(64) }), create({ token: 5 }), create({ extra: 1 }),
     ];
     for (const b of bodies) expect((await POST(post(b))).status, JSON.stringify(b)).toBe(400);
+  });
+  it("the two upload booleans are optional and strict: real booleans reach the server checks (409 here), nothing else does", async () => {
+    for (const b of [plan({ upload: true }), plan({ upload: false, removeLocal: false }), plan({ upload: true, removeLocal: true }), create({ upload: true })]) {
+      expect((await POST(post(b))).status, JSON.stringify(b)).toBe(409);
+    }
+  });
+  it("removing local files without the upload is a 400 with the plain sentence", async () => {
+    const res = await POST(post(plan({ removeLocal: true })));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "This start removes local files without an upload.", detail: null });
   });
   it("400 with a plain sentence for values the rules refuse (nothing is run)", async () => {
     for (const b of [plan({ name: "a/b" }), plan({ name: "State" }), plan({ folder: "private" }), plan({ workers: 0 }), plan({ workers: 99 }), create({ name: ".." })]) {
@@ -97,5 +109,22 @@ describe("the runs answer", () => {
     const runs = (await res.json()).runs as { id: string; canCopy: boolean; workers: number | null }[];
     expect(runs.find((r) => r.id === "grp/old")).toMatchObject({ canCopy: false, workers: 3 });
     expect(runs.find((r) => r.id === "grp/ledgeronly")).toMatchObject({ canCopy: false, workers: null });
+  });
+  it("carries uploadReady as a boolean only and upload per run; the marker value of the push root never appears", async () => {
+    resetPipelineCaches();
+    vi.stubEnv("NODE_ENV", "development");
+    const root = tempRoot();
+    vi.stubEnv("LOCAL_PIPELINE_RUNS_ROOT", root);
+    makeRun(root, "grp/old", { run: runFileJson({ host: "no-such-host", workers: 3, toRun: [K1] }) });
+    const get = async () => (await (await runsGET(new Request("http://localhost:3000/local/api/pipeline/runs", { headers: { host: "localhost:3000" } }))).text());
+    vi.stubEnv("PLAYBOOK_PUSH_ROOT", "");
+    const off = JSON.parse(await get());
+    expect(off.uploadReady).toBe(false);
+    expect(off.runs[0].upload).toEqual({ on: false, removeLocal: false });
+    vi.stubEnv("PLAYBOOK_PUSH_ROOT", "s3://MARKBUCKET-9f3a/MARKPREFIX-77b");
+    const text = await get();
+    expect(JSON.parse(text).uploadReady).toBe(true);
+    expect(text).not.toContain("MARK");
+    expect(text).not.toContain("s3:");
   });
 });

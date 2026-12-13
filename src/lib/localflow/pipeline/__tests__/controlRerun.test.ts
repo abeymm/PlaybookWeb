@@ -5,7 +5,7 @@ import path from "node:path";
 import { resetPipelineCaches, loadCourseDetail, type ServerOpts } from "../server";
 import { rerunToken } from "../control";
 import { planRun, rerunPlan, rerunStart, startRun, type PlanRequest, type PlanResult, type SpawnRequest } from "../controlServer";
-import { K1, K2, K3, T0, V1, makeRun, tempRoot, runFileJson, ledgerRow, marker } from "./helpers";
+import { K1, K2, K3, T0, V1, makeRun, tempRoot, runFileJson, ledgerRow, marker, startTok } from "./helpers";
 
 const NOW = Date.parse("2026-12-10T23:30:00+00:00");
 const SECRET = "SEKRET-VALUE-123456";
@@ -74,6 +74,7 @@ function setup(runOver: Record<string, unknown> = {}, launchOver: Record<string,
     run: runFileJson({ host: "test-host", pid: 4242, toRun: [K1, K2], control: { version: 1 }, launch, worklist: { path: wl, sha256: shaOf(wl) }, ...runOver }),
     ledger: [ledgerRow(K1, { started: T0, ended: T0, status: "failed", failureClass: "interrupted" }), ledgerRow(K3, { started: T0, ended: T0, status: "failed", failureClass: "timeout" })],
   });
+  for (const k of [K1, K3]) fs.mkdirSync(path.join(root, ID, "runs", k), { recursive: true }); // a run again needs the course's local folder
 }
 
 beforeEach(() => {
@@ -89,7 +90,7 @@ beforeEach(() => {
 });
 
 const STAGES = "seed,generate,osmfill,qc";
-const tok = (keys: string[], from: string, sha = shaOf(wl), startedAt = at()): string => rerunToken(sha, startedAt, keys, from);
+const tok = (keys: string[], from: string, sha = shaOf(wl), startedAt = at()): string => rerunToken(sha, startedAt, keys, from, { on: false, removeLocal: false });
 const REFUSED = (reason: string, code = 2) => ({ code, stdout: "", stderr: `batch_us refused: ${reason}\n`, timedOut: false, overflow: false });
 const GENERIC = "The driver refused this. Nothing was started.";
 /** A run whose recorded start has the rerun step list; `extra` goes into the driver part of the recorded argv (before the --). */
@@ -297,7 +298,7 @@ describe("real driver refusals", () => {
         return { onExit: (cb) => cb(2), unref: () => undefined };
       },
     });
-    expect(await startRun(root, ID, shaOf(wl), at(), out)).toMatchObject({ ok: false, error: expect.stringContaining("See the runbook") });
+    expect(await startRun(root, ID, shaOf(wl), at(), startTok(shaOf(wl), at()), out)).toMatchObject({ ok: false, error: expect.stringContaining("See the runbook") });
   });
 });
 
@@ -323,7 +324,7 @@ describe("rerunStart", () => {
     const rerunEnv = s.options.env;
     rerunLaunch({ secretEnv: ["PLAYBOOK_ID_SECRET", "GOLFAPI_KEY"] });
     spawns = [];
-    await startRun(root, ID, shaOf(wl), at(), opts({ env }));
+    await startRun(root, ID, shaOf(wl), at(), startTok(shaOf(wl), at()), opts({ env }));
     expect(rerunEnv).toEqual(spawns[0].options.env);
   });
   it("two keys are joined in one value", async () => {
@@ -356,17 +357,17 @@ describe("course detail offers Run again", () => {
   };
   it("for a finished or failed course of a run that can start from the page: the run's stage list, never seed", () => {
     expect(stagesOf()).toBeNull(); // K1 is cut off (interrupted)
-    makeRun(root, ID, { ledger: [ledgerRow(K1)] });
+    makeRun(root, ID, { ledger: [ledgerRow(K1)], holes: { [K1]: ["01.json"] } }); // the course folder must exist: a finished course without one gets no run again
     expect(stagesOf()).toEqual({ stages: ["generate", "osmfill", "qc"] });
   });
   it("not while the driver is alive, the lock is held, or the start is blocked; and the launch is never in the answer", () => {
-    makeRun(root, ID, { ledger: [ledgerRow(K1)] });
+    makeRun(root, ID, { ledger: [ledgerRow(K1)], holes: { [K1]: ["01.json"] } }); // the course folder must exist: a finished course without one gets no run again
     alive.add(4242);
     expect(stagesOf()).toBeNull();
     alive.clear();
     expect(stagesOf()).not.toBeNull();
     rerunLaunch({ env: { CD_UPLOAD: "s3" } });
-    makeRun(root, ID, { ledger: [ledgerRow(K1)] });
+    makeRun(root, ID, { ledger: [ledgerRow(K1)], holes: { [K1]: ["01.json"] } }); // the course folder must exist: a finished course without one gets no run again
     expect(stagesOf()).toBeNull();
     const r = loadCourseDetail(root, ID, K1, opts());
     expect(JSON.stringify(r)).not.toContain("argv");

@@ -4,6 +4,7 @@ import type {
   AttemptRow,
   BoardResponse,
   CompletedItem,
+  ControlRequest,
   CurrentCard,
   HoleProgress,
   PendingItem,
@@ -126,6 +127,11 @@ export function resumeButtonLabel(control: Pick<RunControl, "phase" | "canResume
   return control.phase === "finished" ? `Retry ${control.unfinished} unfinished` : `Resume (${control.unfinished} left)`;
 }
 
+/** Title and confirm button of the resume dialog, in the words of the control that opened it. */
+export function resumeDialogLabels(control: Pick<RunControl, "phase" | "canResume" | "unfinished">): { title: string; confirm: string } {
+  return control.phase === "finished" ? { title: `${resumeButtonLabel(control)}?`, confirm: "Retry" } : { title: "Resume this run?", confirm: "Resume" };
+}
+
 /** Tooltip of the "failed before" chip in the Pending lane. */
 export function pendingPriorNote(item: Pick<PendingItem, "lastPriorInterrupted" | "lastPriorFailureClass">): string {
   if (item.lastPriorInterrupted) return "Stopped earlier. Continues from its finished holes.";
@@ -168,6 +174,10 @@ export function pendingChip(
 export function attemptStatusView(row: Pick<AttemptRow, "status" | "interrupted">): { text: string; muted: boolean } {
   return row.interrupted ? { text: "cut off by a stop", muted: true } : { text: row.status, muted: false };
 }
+
+/** The Resume request: it carries the upload choice the page showed. Null while that fact is unknown, so Resume cannot fire without it. */
+export const resumeRequest = (run: string, upload: { on: boolean; removeLocal: boolean } | undefined): ControlRequest | null =>
+  upload === undefined ? null : { run, action: "resume", upload };
 
 /** Resume stays locked in the 30 s window after an accepted resume, until the run reads "running". */
 export function resumeLocked(windowOpen: boolean, phase: RunPhase): boolean {

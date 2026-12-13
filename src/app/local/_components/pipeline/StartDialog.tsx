@@ -96,7 +96,7 @@ export default function StartDialog({ runId, onStarted, onClose }: { runId: stri
     if (!plan || starting) return;
     setStarting(true);
     setFailure(null);
-    const r = await postControlBody({ run: runId, action: "start", sha: plan.sha, startedAt: plan.startedAt });
+    const r = await postControlBody({ run: runId, action: "start", sha: plan.sha, startedAt: plan.startedAt, token: plan.token ?? "" });
     setStarting(false);
     if (!r.ok) return setFailure(r.failure);
     onStarted((r.body as { note?: string | null }).note ?? null);

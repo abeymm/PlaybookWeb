@@ -1,15 +1,18 @@
 "use client";
 
 // RunControlBar — phase chip, Pause, Stop and Resume buttons and the error of the last action. Stop asks first
-// (StopDialog); Resume does not. A successful action refetches the board at once.
+// (StopDialog); Resume asks first only for a run that uploads (ResumeDialog). A successful action refetches the board at once.
 
 import { useEffect, useRef, useState } from "react";
 import { Chip } from "@/app/admin/_components/ui";
-import { controlButtons, pausingText, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeLocked, resumeOffer } from "@/lib/localflow/pipeline/format";
+import { controlButtons, pausingText, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeDialogLabels, resumeLocked, resumeOffer, resumeRequest } from "@/lib/localflow/pipeline/format";
 import type { ControlAction, ControlRequest, ControlResponse, CurrentCard, RunControl } from "@/lib/localflow/pipeline/types";
 import { STATUS_CLASS } from "./CompletedLane";
+import { runUploadSentence } from "@/lib/localflow/pipeline/archiveText";
+import { resumeConfirmLines } from "@/lib/localflow/pipeline/newRunText";
 import { postControlBody } from "./controlApi";
 import AddDialog from "./AddDialog";
+import ResumeDialog from "./ResumeDialog";
 import StartDialog from "./StartDialog";
 import StopDialog from "./StopDialog";
 
@@ -29,8 +32,8 @@ const PHASE_CLASS: Record<string, string> = {
 
 const BUTTON = "rounded border border-border px-2 py-0.5 text-xs disabled:opacity-60";
 
-async function postControl(run: string, action: ControlAction): Promise<{ ok: true; body: ControlResponse } | { ok: false; failure: ControlFailure }> {
-  const r = await postControlBody({ run, action } satisfies ControlRequest);
+async function postControl(req: ControlRequest): Promise<{ ok: true; body: ControlResponse } | { ok: false; failure: ControlFailure }> {
+  const r = await postControlBody(req);
   return r.ok ? { ok: true, body: r.body as ControlResponse } : r;
 }
 
@@ -38,11 +41,14 @@ export default function RunControlBar({
   runId,
   control,
   current,
+  upload,
   onDone,
 }: {
   runId: string;
   control: RunControl;
   current: CurrentCard[];
+  /** What the run's recorded start says about upload (the runs answer); undefined while unknown. */
+  upload?: { on: boolean; removeLocal: boolean };
   onDone: (action: ControlAction, runId: string) => void;
 }) {
   const [busy, setBusy] = useState<ControlAction | null>(null);
@@ -50,6 +56,7 @@ export default function RunControlBar({
   const [asking, setAsking] = useState<"stop" | "pause" | null>(null);
   const [planning, setPlanning] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [confirmingResume, setConfirmingResume] = useState(false);
   const [lock, setLock] = useState<{ action: ControlAction; note: string | null; phase: RunControl["phase"] } | null>(null);
   const inFlight = useRef(false);
 
@@ -64,11 +71,18 @@ export default function RunControlBar({
     inFlight.current = true;
     setBusy(action);
     setFailure(null);
-    const result = await postControl(runId, action);
+    const req = action === "resume" ? resumeRequest(runId, upload) : { run: runId, action } satisfies ControlRequest;
+    if (req === null) {
+      inFlight.current = false;
+      setBusy(null);
+      return;
+    }
+    const result = await postControl(req);
     inFlight.current = false;
     setBusy(null);
     if (!result.ok) return setFailure(result.failure);
     setAsking(null);
+    setConfirmingResume(false);
     setLock({ action, note: result.body.note ?? null, phase: control.phase });
     onDone(action, runId);
   };
@@ -81,6 +95,8 @@ export default function RunControlBar({
   const buttons = controlButtons(control);
   const shownNote = lock && lock.phase === control.phase ? lock.note : null;
   const offer = resumeOffer(control);
+  const resumeLines = resumeConfirmLines(upload);
+  const uploadNote = runUploadSentence(upload);
   const pauseNote = control.pauseBlocked;
   const label = phaseLabel(control.phase);
   const note = control.phase === "stopped" ? control.resumeBlocked : control.phase === "running" ? control.stopBlocked : null;
@@ -99,7 +115,7 @@ export default function RunControlBar({
           <button type="button" disabled={busy !== null} onClick={() => { setFailure(null); setAsking("stop"); }} className={`${BUTTON} border-red-400 text-red-700 dark:text-red-300`}>Stop</button>
         )}
         {offer.show && (
-          <button type="button" disabled={busy !== null || locked} onClick={() => void send("resume")} className={BUTTON}>
+          <button type="button" disabled={busy !== null || locked || upload === undefined} onClick={() => { setFailure(null); if (resumeLines.length > 0) setConfirmingResume(true); else void send("resume"); }} className={BUTTON}>
             {busy === "resume" || locked ? "Starting…" : resumeButtonLabel(control)}
           </button>
         )}
@@ -110,11 +126,12 @@ export default function RunControlBar({
           <button type="button" disabled={busy !== null} onClick={() => { setFailure(null); setAdding(true); }} className={BUTTON}>Add courses…</button>
         )}
       </div>
+      {uploadNote && <p className="max-w-full break-words text-xs text-muted-foreground">{uploadNote}</p>}
       {note && <p className="max-w-full break-words text-xs text-muted-foreground">{note}</p>}
       {pauseNote && <p className="min-w-0 max-w-full break-words text-xs text-muted-foreground">{pauseNote}</p>}
       {offer.wait && <p className="min-w-0 max-w-full break-words text-xs text-amber-700 dark:text-amber-300">{offer.wait}</p>}
       {shownNote && <p className="max-w-full break-words text-xs text-muted-foreground">{shownNote}</p>}
-      {failure && asking === null && (
+      {failure && asking === null && !confirmingResume && (
         <div role="alert" className="min-w-0 max-w-full break-words rounded border border-red-400 bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">
           <div className="flex items-start gap-2">
             <span className="min-w-0 flex-1">{failure.error}</span>
@@ -131,6 +148,9 @@ export default function RunControlBar({
         />
       )}
       {adding && <AddDialog runId={runId} onClose={() => setAdding(false)} onAdded={() => onDone("plan", runId) /* "plan" only refetches the board */} />}
+      {confirmingResume && (
+        <ResumeDialog {...resumeDialogLabels(control)} lines={resumeLines} busy={busy === "resume"} failure={failure} onResume={() => void send("resume")} onClose={() => { setConfirmingResume(false); setFailure(null); }} />
+      )}
       {asking !== null && (
         <StopDialog mode={asking} control={control} current={current} busy={busy === asking} failure={failure} onStop={() => void send(asking)} onClose={() => { setAsking(null); setFailure(null); }} />
       )}

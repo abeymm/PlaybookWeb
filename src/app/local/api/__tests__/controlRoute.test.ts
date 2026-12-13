@@ -86,6 +86,13 @@ describe("the control route", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ detail: null, error: expect.any(String) });
   });
+  it("a resume body takes an optional upload object of exactly two booleans, nothing else", async () => {
+    for (const upload of [{ on: true }, { on: "yes", removeLocal: false }, { on: true, removeLocal: false, x: 1 }, null, [], "on"]) {
+      expect((await POST(post({ run: "grp/old", action: "resume", upload }))).status).toBe(400);
+    }
+    expect((await POST(post({ run: "grp/old", action: "resume", upload: { on: false, removeLocal: false } }))).status).toBe(409);
+    expect((await POST(post({ run: "grp/old", action: "resume", sha: "a" }))).status).toBe(400);
+  });
   it("409 with the blocker sentence when resume is refused (nothing is started)", async () => {
     const res = await POST(post({ run: "grp/old", action: "resume" }));
     expect(res.status).toBe(409);
@@ -96,21 +103,58 @@ describe("the control route", () => {
   it("start needs a 64 lower-case hex sha; any other action rejects a sha", async () => {
     const good = "a".repeat(64);
     const at = "2026-12-10T23:10:00.000000+00:00";
-    for (const sha of [undefined, "", "abc", "A".repeat(64), good + "0", 5, null]) expect((await POST(post({ run: "grp/old", action: "start", sha, startedAt: at }))).status).toBe(400);
-    for (const startedAt of [undefined, "", "yesterday", at + "x".repeat(10), 5, null, "2026-12-10 23:10:00"]) expect((await POST(post({ run: "grp/old", action: "start", sha: good, startedAt }))).status).toBe(400);
+    for (const sha of [undefined, "", "abc", "A".repeat(64), good + "0", 5, null]) expect((await POST(post({ run: "grp/old", action: "start", sha, startedAt: at, token: good }))).status).toBe(400);
+    for (const startedAt of [undefined, "", "yesterday", at + "x".repeat(10), 5, null, "2026-12-10 23:10:00"]) expect((await POST(post({ run: "grp/old", action: "start", sha: good, startedAt, token: good }))).status).toBe(400);
+    for (const token of [undefined, "", "abc", "A".repeat(64), good + "0", 5, null]) expect((await POST(post({ run: "grp/old", action: "start", sha: good, startedAt: at, token }))).status).toBe(400);
     for (const action of ["stop", "pause", "resume", "plan"]) {
+      expect((await POST(post({ run: "grp/old", action, token: good }))).status).toBe(400);
       expect((await POST(post({ run: "grp/old", action, sha: good }))).status).toBe(400);
       expect((await POST(post({ run: "grp/old", action, startedAt: at }))).status).toBe(400);
     }
     expect((await POST(post({ run: "grp/old", action: "plan", sha: null }))).status).toBe(400);
   });
   it("start with a good sha and plan are refused with 409 when the run cannot start (nothing written)", async () => {
-    const start = await POST(post({ run: "grp/old", action: "start", sha: "a".repeat(64), startedAt: "2026-12-10T23:10:00.000000+00:00" }));
+    const start = await POST(post({ run: "grp/old", action: "start", sha: "a".repeat(64), startedAt: "2026-12-10T23:10:00.000000+00:00", token: "c".repeat(64) }));
     expect(start.status).toBe(409);
     const plan = await POST(post({ run: "grp/old", action: "plan" }));
     expect(plan.status).toBe(409);
     expect(await plan.json()).toMatchObject({ detail: null, error: expect.stringContaining("older driver code") });
     expect((await POST(post({ run: "grp/none", action: "plan" }))).status).toBe(404);
     expect(fs.existsSync(path.join(root, "grp/old/state/control"))).toBe(false);
+  });
+});
+
+describe("the control route with upload settings", () => {
+  const MARK = "s3://MARKBUCKET-9f3a/MARKPREFIX-77b";
+  const ARGV = (...up: string[]): string[] => ["--out-root", "/x/run", "--worklist", "/x/wl.csv", ...up, "--", "--read-stats"];
+  let root: string;
+  beforeEach(() => {
+    resetPipelineCaches();
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("PLAYBOOK_PUSH_ROOT", MARK);
+    vi.stubEnv("AWS_PROFILE", "MARKPROFILE-12");
+    root = tempRoot();
+    vi.stubEnv("LOCAL_PIPELINE_RUNS_ROOT", root);
+    const launch = (argv: string[]) => ({ python: "/nope/python", script: "/nope/batch_us.py", cwd: "/nope", argv, env: { CD_UPLOAD: "none" }, secretEnv: [] });
+    makeRun(root, "grp/bare", { run: runFileJson({ host: "no-such-host", toRun: [K1], control: { version: 1 }, launch: launch(ARGV("--push-root", "--delete-local-after-push")) }) });
+    makeRun(root, "grp/hidden", { run: runFileJson({ host: "no-such-host", toRun: [K1], control: { version: 1 }, launch: launch(ARGV("--push-root", "<redacted>")) }) });
+  });
+  const bodies = (run: string): Record<string, unknown>[] => [
+    { run, action: "plan" }, { run, action: "resume" }, { run, action: "start", sha: "a".repeat(64), startedAt: "2026-12-10T23:10:00.000000+00:00", token: "c".repeat(64) },
+    { run, action: "rerunPlan", keys: [K1], from: "qc" }, { run, action: "rerun", keys: [K1], from: "qc", token: "b".repeat(64) },
+  ];
+  it("no answer carries the push root, its bucket or the profile; a bare upload start is refused only for its other facts", async () => {
+    for (const run of ["grp/bare", "grp/hidden"]) {
+      for (const b of bodies(run)) {
+        const res = await POST(post(b));
+        const text = await res.text();
+        expect(res.status, JSON.stringify(b)).toBe(409);
+        for (const m of ["MARKBUCKET", "MARKPREFIX", "MARKPROFILE", "s3:"]) expect(text).not.toContain(m);
+      }
+    }
+  });
+  it("an upload value hidden by the driver gets the terminal sentence", async () => {
+    const res = await POST(post({ run: "grp/hidden", action: "resume" }));
+    expect(await res.json()).toEqual({ error: "This run uploads with settings given in the terminal (--push-root). Resume it from the terminal.", detail: null });
   });
 });

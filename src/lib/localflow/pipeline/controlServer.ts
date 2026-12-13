@@ -8,12 +8,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { scrubSecret } from "@/lib/localflow/book";
 import { loadIdSecret } from "@/lib/localflow/bookServer";
-import { ALREADY_RUNNING, buildRerunSpec, buildResumeSpec, childEnv, LOCK_HELD, RESUME_WAIT, rerunInputBlocker, rerunToken, START_WAIT, WL_CHANGED_AFTER_PREVIEW, type CheckedPaths } from "./control";
+import { ALREADY_RUNNING, buildRerunSpec, buildResumeSpec, childEnv, LOCK_HELD, RESUME_WAIT, rerunInputBlocker, rerunToken, START_WAIT, startToken, UPLOAD_CHANGED, uploadOf, uploadShownMatches, WL_CHANGED_AFTER_PREVIEW, type CheckedPaths, type UploadChoice } from "./control";
 import { blockerFor, checkedFor, currentWorklistSha, earlierProcessAlive, controlDirOf, forgetBlocker, lockHeldBy, pauseWaiting, stopWaiting, worklistRealPath, type PlanRequest, type PlanResult, type SpawnHandle, type SpawnRequest } from "./controlFacts";
+import { MISSING_REASON, rerunBlockReason } from "./archive";
+import { archiveOf } from "./archiveServer";
 import { ADDING, addInProgress, beginStart } from "./listLocks";
 import { buildPlanSpec, parsePlanLine, toPlanResponse } from "./plan";
-import { isValidRunId, ledgerPath, stateDir } from "./paths";
-import { redactIds } from "./redact";
+import { lstatOrNull } from "./lstatOrNull";
+import { courseDir, isValidRunId, ledgerPath, stateDir } from "./paths";
+import { redactIds, redactValues } from "./redact";
 import { driverRefusalText, NO_RERUN_YET } from "./rerunText";
 import type { LaunchRecord, RunFile } from "./runfile";
 import { boardKeysFor, ctxOf, driverAlive, listRuns, readLedger, readMarkers, readRun, vendorIdsFor, type Ctx, type ServerOpts } from "./server";
@@ -40,7 +43,19 @@ function rerunBlocked(root: string, id: string, run: RunFile, r: RerunSpec): str
   const bad = rerunInputBlocker(run, r.keys, r.from);
   if (bad !== null) return bad;
   const known = boardKeysFor(root, id);
-  return r.keys.every((k) => known.has(k)) ? null : UNKNOWN_COURSE;
+  if (!r.keys.every((k) => known.has(k))) return UNKNOWN_COURSE;
+  return goneFolderReason(root, id, r.keys);
+}
+
+/** The first reason a named course's local folder is not there (one lstat per key), else null. */
+function goneFolderReason(root: string, id: string, keys: string[]): string | null {
+  const rows = readLedger(ledgerPath(root, id)).rows;
+  for (const key of keys) {
+    if (lstatOrNull(courseDir(root, id, key)) !== null) continue; // the one lstat of a key whose folder is there
+    const a = archiveOf(root, id, key, rows.filter((r) => r.key === key)); // gone: removed after a checked upload, or missing
+    return rerunBlockReason(a.local) ?? MISSING_REASON;
+  }
+  return null;
 }
 
 export const isListed = (root: string, id: string, o?: ServerOpts): boolean => isValidRunId(id) && listRuns(root, o).some((r) => r.id === id);
@@ -141,6 +156,7 @@ interface Begun {
   launch: LaunchRecord;
   scrub: (t: string) => string;
   rerun: boolean;
+  env: Record<string, string | undefined>;
 }
 
 function openLog(dir: string, now: number, word: string): { fd: number; file: string } {
@@ -174,12 +190,15 @@ function freshConfirm(root: string, id: string, opts: ServerOpts | undefined, c:
 
 /** Everything up to and including the spawn. Synchronous on purpose: no other call can slip in between the checks and the start.
  *  With `sha` (Start) the work list must have exactly that hash; without it (Resume) it must be the one recorded at the start. */
-function begin(root: string, id: string, opts: ServerOpts | undefined, c: Ctx, given?: Confirm, rerun?: RerunSpec): Begun | ControlOutcome {
+function begin(root: string, id: string, opts: ServerOpts | undefined, c: Ctx, given?: Confirm, rerun?: RerunSpec, startConfirm?: string, shown?: UploadChoice): Begun | ControlOutcome {
   const confirm = rerun === undefined ? given : freshConfirm(root, id, opts, c);
   const g = gate(root, id, opts, c, confirm === undefined ? "resume" : "start", confirm);
   if ("ok" in g) return g;
   const { run } = g;
-  if (rerun !== undefined && confirm !== undefined && rerun.token !== rerunToken(confirm.sha, confirm.startedAt, rerun.keys, rerun.from)) return refuse(WL_CHANGED_AFTER_PREVIEW);
+  const upload = uploadOf(g.launch);
+  if (rerun !== undefined && confirm !== undefined && rerun.token !== rerunToken(confirm.sha, confirm.startedAt, rerun.keys, rerun.from, upload)) return refuse(WL_CHANGED_AFTER_PREVIEW);
+  if (rerun === undefined && confirm !== undefined && startConfirm !== startToken(confirm.sha, confirm.startedAt, upload)) return refuse(WL_CHANGED_AFTER_PREVIEW);
+  if (rerun === undefined && confirm === undefined && !uploadShownMatches(shown, upload)) return refuse(UPLOAD_CHANGED);
   const notAllowed = rerun === undefined ? null : rerunBlocked(root, id, run, rerun);
   if (notAllowed !== null) return refuse(notAllowed);
   if (run.launch === null) return refuse("The recorded start command is missing.");
@@ -219,17 +238,27 @@ function spawnChild(
     fd = log.fd;
     const req: SpawnRequest = {
       command: spec.command, args: spec.args,
-      options: { cwd: spec.cwd, env: childEnv(c.env, launch, s.secrets), detached: true, stdio: ["ignore", log.fd, log.fd] },
+      options: { cwd: spec.cwd, env: childEnv(c.env, launch, s.secrets, uploadOf(launch).on), detached: true, stdio: ["ignore", log.fd, log.fd] },
     };
     const handle = (opts?.spawnDetached ?? realSpawn)(req);
     handle.unref();
-    return { handle, logFile: log.file, prevStartedAt, launch, scrub: s.scrub, rerun };
+    return { handle, logFile: log.file, prevStartedAt, launch, scrub: s.scrub, rerun, env: c.env };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return refuse("A start log with this time already exists. Try again in a second.");
     return { ok: false, status: 500, error: "The driver could not be started.", detail: null };
   } finally {
     if (fd !== null) fs.closeSync(fd);
   }
+}
+
+/** The console's own upload values, to hide in any text from the driver: the archive root, its bucket (any length), the whole prefix after the bucket and path pieces, and the AWS profiles (AWS_PROFILE, AWS_DEFAULT_PROFILE; any length).
+ *  Never recorded, never shown. Values of 1 to 3 characters are matched as whole tokens only (see redactValues). */
+export function consoleHidden(env: Record<string, string | undefined>): string[] {
+  const root = env.PLAYBOOK_PUSH_ROOT ?? "";
+  const bucket = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/]*)/.exec(root)?.[1] ?? root.split("/")[0];
+  const pieces = root.split(/[/:]+/).filter((p) => p.length >= 4);
+  const prefix = (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*(.*)$/.exec(root)?.[1] ?? root.slice(root.indexOf("/") + 1 || root.length)).replace(/^\/+|\/+$/g, "");
+  return [root, bucket, ...pieces, prefix, env.AWS_PROFILE ?? "", env.AWS_DEFAULT_PROFILE ?? ""].filter((v) => v !== "");
 }
 
 /** Values of the recorded start command, to hide in any text from the driver. */
@@ -250,16 +279,16 @@ function readLogTail(file: string): string {
 const USEFUL = (l: string): boolean => l.startsWith("batch refused to start") || l.startsWith("[batch_us]") || l.startsWith("usage:") || l.includes("error:");
 
 /** The last useful lines of driver output, scrubbed and with ids and recorded values hidden; null when there is none. */
-function hiddenDetail(text: string, root: string, id: string, launch: LaunchRecord, scrub: (t: string) => string): string | null {
+function hiddenDetail(text: string, root: string, id: string, launch: LaunchRecord, scrub: (t: string) => string, env: Record<string, string | undefined>): string | null {
   const lines = text.split("\n").map((l) => l.trim()).filter(USEFUL).slice(-DETAIL_LINES);
   if (lines.length === 0) return null;
-  return redactIds(scrub(lines.join("\n")), [...launchValues(launch), ...vendorIdsFor(root, id)]).slice(0, DETAIL_CHARS);
+  return redactIds(redactValues(scrub(lines.join("\n")), consoleHidden(env)), [...launchValues(launch), ...vendorIdsFor(root, id)]).slice(0, DETAIL_CHARS);
 }
 
 function failure(root: string, id: string, b: Begun): ControlOutcome {
   const refusal = driverRefusalText(readLogTail(b.logFile), b.rerun);
   if (refusal !== null) return refuse(refusal);
-  const detail = hiddenDetail(readLogTail(b.logFile), root, id, b.launch, b.scrub);
+  const detail = hiddenDetail(readLogTail(b.logFile), root, id, b.launch, b.scrub, b.env);
   if (detail === null) return { ok: false, status: 500, error: NO_DETAIL, detail: null };
   return { ok: false, status: 500, error: "The driver ended right after starting.", detail };
 }
@@ -284,7 +313,7 @@ async function waitForStart(root: string, id: string, b: Begun, opts: ServerOpts
 }
 
 /** Start the driver from the recorded start command. One call per run at a time. */
-async function launchRun(root: string, id: string, opts: ServerOpts | undefined, confirm?: Confirm, rerun?: RerunSpec): Promise<ControlOutcome> {
+async function launchRun(root: string, id: string, opts: ServerOpts | undefined, confirm?: Confirm, rerun?: RerunSpec, startConfirm?: string, shown?: UploadChoice): Promise<ControlOutcome> {
   if (!isListed(root, id, opts)) return NOT_FOUND;
   const key = `${root}\0${id}`;
   const busy = inFlight();
@@ -295,7 +324,7 @@ async function launchRun(root: string, id: string, opts: ServerOpts | undefined,
   const release = list === null ? () => undefined : beginStart(list);
   try {
     const c = ctxOf(opts);
-    const begun = begin(root, id, opts, c, confirm, rerun);
+    const begun = begin(root, id, opts, c, confirm, rerun, startConfirm, shown);
     if (!("handle" in begun)) return begun;
     const out = await waitForStart(root, id, begun, opts, c);
     forgetBlocker(root, id);
@@ -306,11 +335,14 @@ async function launchRun(root: string, id: string, opts: ServerOpts | undefined,
   }
 }
 
-/** Start a stopped run again from its recorded start command (the work list must be unchanged). */
-export const resumeRun = (root: string, id: string, opts?: ServerOpts): Promise<ControlOutcome> => launchRun(root, id, opts);
+/** Start a stopped run again from its recorded start command (the work list must be unchanged).
+ *  `shown` is the upload choice the page showed; it must equal the recorded start's now (no `shown` only passes for a run without upload). */
+export const resumeRun = (root: string, id: string, opts?: ServerOpts, shown?: UploadChoice): Promise<ControlOutcome> =>
+  launchRun(root, id, opts, undefined, undefined, undefined, shown);
 
 /** Start the run with a possibly changed work list, only when its hash now is `sha` and the recorded start is still `startedAt` (both from the plan the owner saw). */
-export const startRun = (root: string, id: string, sha: string, startedAt: string, opts?: ServerOpts): Promise<ControlOutcome> => launchRun(root, id, opts, { sha, startedAt });
+export const startRun = (root: string, id: string, sha: string, startedAt: string, token: string, opts?: ServerOpts): Promise<ControlOutcome> =>
+  launchRun(root, id, opts, { sha, startedAt }, undefined, token);
 
 /** Run the chosen finished courses again from one step, only when `token` (from the check the owner saw) matches these keys and step, the work list hash now and the run's current `startedAt`. */
 export const rerunStart = (root: string, id: string, keys: string[], from: string, token: string, opts?: ServerOpts): Promise<ControlOutcome> =>
@@ -347,14 +379,14 @@ function realRunPlan(req: PlanRequest): PlanResult {
 }
 
 /** The failure of a plan child, or null when it ended well (exit 0, in time, within the cap). Stderr is shown only through hiddenDetail. */
-function planFailure(res: PlanResult, root: string, id: string, launch: LaunchRecord, opts: ServerOpts | undefined, rerun = false): Refused | null {
+function planFailure(res: PlanResult, root: string, id: string, launch: LaunchRecord, opts: ServerOpts | undefined, env: Record<string, string | undefined>, rerun = false): Refused | null {
   if (res.timedOut) return planFail("The list preview took longer than 30 seconds.");
   if (res.overflow) return planFail("The list preview printed too much output.");
   if (res.code === 0) return null;
   const refusal = res.code === 1 || res.code === 2 ? driverRefusalText(`${res.stderr}\n${res.stdout}`, rerun) : null;
   if (refusal !== null) return refuse(refusal);
   if (/unrecognized arguments/.test(res.stderr)) return planFail(rerun ? NO_RERUN_YET : NO_PREVIEW);
-  return planFail("The list preview failed.", hiddenDetail(res.stderr, root, id, launch, opts?.scrub ?? ((t) => t)));
+  return planFail("The list preview failed.", hiddenDetail(res.stderr, root, id, launch, opts?.scrub ?? ((t) => t), env));
 }
 
 /** What a start would run now: the driver's `--plan` answer, checked and joined with the run's ledger. Writes nothing. */
@@ -382,8 +414,8 @@ function planInFlight(): Set<string> {
 }
 
 /** The environment of the plan child: the clean child environment without any AWS value and without secrets; no bytecode written. */
-export function planEnv(env: Record<string, string | undefined>, launch: LaunchRecord): Record<string, string> {
-  const out = Object.fromEntries(Object.entries(childEnv(env, launch, {})).filter(([n]) => !n.startsWith("AWS_")));
+export function planEnv(env: Record<string, string | undefined>, launch: LaunchRecord, upload = false): Record<string, string> {
+  const out = Object.fromEntries(Object.entries(childEnv(env, launch, {}, upload)).filter(([n]) => !n.startsWith("AWS_")));
   return { ...out, PYTHONDONTWRITEBYTECODE: "1" };
 }
 
@@ -396,9 +428,9 @@ function planGated(root: string, id: string, opts: ServerOpts | undefined, rerun
   const checked = checkedFor(root, id, g.run, opts ?? {}, c.env);
   if (checked === null) return refuse("The recorded start command is missing.");
   const spec = rerun === undefined ? buildPlanSpec(g.launch, checked) : buildRerunSpec(g.launch, checked, rerun.keys, rerun.from, true);
-  const options = { cwd: spec.cwd, env: planEnv(c.env, g.launch), timeoutMs: PLAN_TIMEOUT_MS, maxBuffer: PLAN_MAX_BYTES };
+  const options = { cwd: spec.cwd, env: planEnv(c.env, g.launch, uploadOf(g.launch).on), timeoutMs: PLAN_TIMEOUT_MS, maxBuffer: PLAN_MAX_BYTES };
   const res = (opts?.runPlan ?? realRunPlan)({ command: spec.command, args: spec.args, options });
-  const failed = planFailure(res, root, id, g.launch, opts, rerun !== undefined);
+  const failed = planFailure(res, root, id, g.launch, opts, c.env, rerun !== undefined);
   if (failed) return failed;
   const plan = parsePlanLine(res.stdout);
   if (plan === null) {
@@ -408,6 +440,6 @@ function planGated(root: string, id: string, opts: ServerOpts | undefined, rerun
   if (plan.sha !== currentWorklistSha(root, id, g.run, opts ?? {}, c.env)) return planFail("The preview does not match the work list file. Open the preview again.");
   if (rerun !== undefined && (plan.rerun?.from !== rerun.from || plan.toRun.some((e) => !rerun.keys.includes(e.key)))) return planFail("The list preview gave an answer the console cannot read.");
   const markerKeys = new Set(readMarkers(root, id).map((m) => m.key));
-  const answer = toPlanResponse(id, g.run.startedAt, plan, readLedger(ledgerPath(root, id)).rows, markerKeys);
-  return { ok: true, plan: rerun === undefined ? answer : { ...answer, token: rerunToken(plan.sha, g.run.startedAt, rerun.keys, rerun.from) } };
+  const answer = toPlanResponse(id, g.run.startedAt, plan, readLedger(ledgerPath(root, id)).rows, markerKeys, uploadOf(g.launch));
+  return { ok: true, plan: rerun === undefined ? { ...answer, token: startToken(plan.sha, g.run.startedAt, uploadOf(g.launch)) } : { ...answer, token: rerunToken(plan.sha, g.run.startedAt, rerun.keys, rerun.from, uploadOf(g.launch)) } };
 }

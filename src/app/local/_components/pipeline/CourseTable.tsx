@@ -6,6 +6,7 @@ import { Fragment, useState } from "react";
 import Link from "next/link";
 import { Chip } from "@/app/admin/_components/ui";
 import { cn } from "@/lib/utils";
+import { archiveChips, folderGone } from "@/lib/localflow/pipeline/archiveText";
 import { capRows, courseHref, formatDuration, localTime, shortKey } from "@/lib/localflow/pipeline/format";
 import {
   COURSE_FILTERS, courseFilterCounts, courseNotes, effectiveCourseFilter, filterCourses, statusLabel, visibleFilters, type CourseFilter,
@@ -37,13 +38,18 @@ function CourseLine({ row, runId, linkable, resumable }: { row: CourseRow; runId
           <div className="flex items-center gap-2">
             {row.position !== null && <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{row.position}</span>}
             <Link href={courseHref(runId, row.key)} className="min-w-0 flex-1 truncate underline" title={row.key}>{label}</Link>
-            {linkable && row.status === "done" && (
+            {linkable && row.status === "done" && !folderGone(row.archive) && (
               <Link href={`/local/review/${encodeURIComponent(row.key)}`} className="shrink-0 text-xs text-muted-foreground underline" title="Open in review">review</Link>
             )}
           </div>
         </td>
         <td className="px-2 py-1.5 text-xs text-muted-foreground">{row.state ?? "–"}</td>
-        <td className="px-2 py-1.5"><Chip className={CHIP_CLASS[row.status]}>{statusLabel(row.status)}</Chip></td>
+        <td className="px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <Chip className={CHIP_CLASS[row.status]}>{statusLabel(row.status)}</Chip>
+            {row.archive && archiveChips(row.archive).map((c) => <Chip key={c.text} className={STATUS_CLASS[c.tone]}>{c.text}</Chip>)}
+          </div>
+        </td>
         <td className="px-2 py-1.5 text-xs tabular-nums text-muted-foreground">{row.attempt ?? "–"}</td>
         <td className="px-2 py-1.5 text-xs tabular-nums text-muted-foreground">{row.seconds === null ? "–" : formatDuration(row.seconds)}</td>
         <td className="px-2 py-1.5 text-xs text-muted-foreground">{finished ? localTime(row.endedAt) : "–"}</td>

@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { RunListEntry } from "@/lib/localflow/pipeline/types";
 import NewRunDialog from "./NewRunDialog";
 
-export default function NewRunButton({ runs, openRun, onCreated }: { runs: RunListEntry[]; openRun: string | null; onCreated: (id: string) => void }) {
+export default function NewRunButton({ runs, openRun, uploadReady, onCreated }: { runs: RunListEntry[]; openRun: string | null; uploadReady: boolean; onCreated: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -15,6 +15,7 @@ export default function NewRunButton({ runs, openRun, onCreated }: { runs: RunLi
         <NewRunDialog
           runs={runs}
           openRun={openRun}
+          uploadReady={uploadReady}
           onClose={() => setOpen(false)}
           onCreated={(id) => {
             setOpen(false);

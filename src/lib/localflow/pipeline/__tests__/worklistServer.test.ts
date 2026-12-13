@@ -7,7 +7,7 @@ import { loadBoard, resetPipelineCaches, type ServerOpts } from "../server";
 import { addCourses, runToolChild, searchCourses } from "../worklistServer";
 import { NO_TOOL, ID_SECRET_SENTENCE, CHANGED_SENTENCE, GENERIC_REFUSAL } from "../worklistTool";
 import { NO_DB_DIR } from "../controlFacts";
-import { K1, K2, makeRun, tempRoot, runFileJson, ledgerRow } from "./helpers";
+import { K1, K2, makeRun, tempRoot, runFileJson, ledgerRow, startTok } from "./helpers";
 
 const NOW = Date.parse("2026-12-10T23:30:00+00:00");
 const SECRET = "SEKRET-VALUE-123456";
@@ -79,7 +79,7 @@ describe("refusals (the tool is not run)", () => {
   it("a blocked recorded start gets the same sentence Start uses", async () => {
     setup({}, true, (o, l, d) => ["--out-root", o, "--worklist", l, "--db-dir", d, "--push-root=/x"]);
     const p = planRun(root, ID, opts());
-    expect(p).toMatchObject({ ok: false, error: expect.stringContaining("uploads or deletes files") });
+    expect(p).toMatchObject({ ok: false, error: expect.stringContaining("uploads with settings given in the terminal") });
     const expected = (p as { error: string }).error;
     expect(await search()).toMatchObject({ ok: false, status: 409, error: expected, detail: null });
     expect(await add()).toMatchObject({ ok: false, status: 409, error: expected, detail: null });
@@ -224,7 +224,7 @@ describe("start and add exclude each other (same work list file)", () => {
     toolResult = () => new Promise<PlanResult>((r) => { release = r; });
     const first = add();
     await Promise.resolve();
-    expect(await startRun(root, ID, shaOf(), startedAt(), opts())).toMatchObject({ ok: false, status: 409, error: NOT_ADDING });
+    expect(await startRun(root, ID, shaOf(), startedAt(), startTok(shaOf(), startedAt()), opts())).toMatchObject({ ok: false, status: 409, error: NOT_ADDING });
     expect(await resumeRun(root, ID, opts())).toMatchObject({ ok: false, status: 409, error: NOT_ADDING });
     release(res({ stdout: addOut() }));
     await first;
@@ -237,7 +237,7 @@ describe("start and add exclude each other (same work list file)", () => {
       spawnDetached: () => ({ onExit: () => undefined, unref: () => undefined }),
       sleep: () => (go ? Promise.resolve() : new Promise<void>((r) => { wake = r; })),
     });
-    const starting = startRun(root, ID, shaOf(), startedAt(), o);
+    const starting = startRun(root, ID, shaOf(), startedAt(), startTok(shaOf(), startedAt()), o);
     await new Promise((r) => setTimeout(r, 20));
     toolResult = async () => res({ stdout: addOut() });
     expect(await add()).toMatchObject({ ok: false, status: 409, error: STARTING });
@@ -269,7 +269,7 @@ describe("the blockers always come from one fresh reading of the run file", () =
     rewriteWithoutLaunch();
     expect(await search()).toMatchObject({ ok: false, status: 409 });
     expect(await add()).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("older driver code") });
-    expect(await startRun(root, ID, "a".repeat(64), "2026-12-10T23:10:00.000000+00:00", opts())).toMatchObject({ ok: false, status: 409 });
+    expect(await startRun(root, ID, "a".repeat(64), "2026-12-10T23:10:00.000000+00:00", startTok("a".repeat(64), "2026-12-10T23:10:00.000000+00:00"), opts())).toMatchObject({ ok: false, status: 409 });
   });
 });
 

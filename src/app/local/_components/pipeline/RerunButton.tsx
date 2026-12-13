@@ -8,6 +8,7 @@ import RerunDialog from "./RerunDialog";
 
 export default function RerunButton({ detail }: { detail: CourseDetailResponse }) {
   const [open, setOpen] = useState(false);
+  if (detail.rerun && detail.rerun.stages.length === 0 && detail.rerun.reason) return <span className="text-xs text-muted-foreground">{detail.rerun.reason}</span>;
   if (!detail.rerun || detail.rerun.stages.length === 0) return null;
   return (
     <>

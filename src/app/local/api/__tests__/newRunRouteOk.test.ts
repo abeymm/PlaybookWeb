@@ -17,6 +17,7 @@ vi.mock("@/lib/localflow/pipeline/newRunServer", async (orig) => {
     planNewRun: (r: string, i: Parameters<typeof m.planNewRun>[1]) => m.planNewRun(r, i, o()),
     createNewRun: (r: string, i: Parameters<typeof m.createNewRun>[1]) => m.createNewRun(r, i, o()),
     templateUsable: (r: string, id: string) => m.templateUsable(r, id, o()),
+    uploadReady: () => m.uploadReady(o()),
   };
 });
 
@@ -114,5 +115,53 @@ describe("the newrun route, success", () => {
     expect(JSON.parse(text).runs.find((r: { id: string }) => r.id === "grp/a")).toMatchObject({ canCopy: true, workers: 2 });
     expect(clean(text)).toBe(true);
     expect(text).not.toContain("CD_UPLOAD");
+  });
+});
+
+describe("the newrun route with upload", () => {
+  const MARK = "s3://MARKBUCKET-9f3a/MARKPREFIX-77b";
+  const setEnv = (env: Record<string, string>): void => {
+    (injected.opts as { env: Record<string, string> }).env = env;
+  };
+  const noMark = (text: string): void => {
+    for (const m of ["MARKBUCKET", "MARKPREFIX", "s3:"]) expect(text).not.toContain(m);
+  };
+  it("plan answers the form's choice; the push root marker never appears in any answer", async () => {
+    setEnv({ PATH: "/usr/bin", PLAYBOOK_PUSH_ROOT: MARK });
+    const res = await POST(post({ action: "plan", ...body, upload: true, removeLocal: true }));
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(JSON.parse(text)).toMatchObject({ ok: true, upload: { on: true, removeLocal: true } });
+    noMark(text);
+    const runs = await (await runsGET(new Request("http://localhost:3000/local/api/pipeline/runs", { headers: { host: "localhost:3000" } }))).text();
+    expect(JSON.parse(runs).uploadReady).toBe(true);
+    noMark(runs);
+  });
+  it("a plan made without upload cannot create a run with it (409 stale), no spawn", async () => {
+    setEnv({ PATH: "/usr/bin", PLAYBOOK_PUSH_ROOT: MARK });
+    const plan = await (await POST(post({ action: "plan", ...body }))).json();
+    const res = await POST(post({ action: "create", ...body, upload: true, token: plan.token }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "Something changed since the check. Check again.", detail: null });
+    expect(spawns).toHaveLength(0);
+  });
+  it("create with upload starts the driver with the bare flag and answers without the root", async () => {
+    setEnv({ PATH: "/usr/bin", PLAYBOOK_PUSH_ROOT: MARK });
+    const plan = await (await POST(post({ action: "plan", ...body, upload: true }))).json();
+    const res = await POST(post({ action: "create", ...body, upload: true, token: plan.token }));
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    noMark(text);
+    expect(spawns[0].args).toContain("--push-root");
+    expect(spawns[0].args).not.toContain(MARK);
+    expect(spawns[0].options.env.PLAYBOOK_PUSH_ROOT).toBe(MARK);
+  });
+  it("upload chosen on a console without the root: 409 with the fixed sentence", async () => {
+    setEnv({ PATH: "/usr/bin" });
+    const res = await POST(post({ action: "plan", ...body, upload: true }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("upload is not set up on this console");
+    const runs = JSON.parse(await (await runsGET(new Request("http://localhost:3000/local/api/pipeline/runs", { headers: { host: "localhost:3000" } }))).text());
+    expect(runs.uploadReady).toBe(false);
   });
 });

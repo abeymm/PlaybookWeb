@@ -2,7 +2,8 @@
 
 import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
 
-export default function FinalTable({ final }: { final: NonNullable<CourseDetailResponse["final"]> }) {
+/** `unowned` is absent when the facts come from a saved summary (it does not record it): that line is then left out. */
+export default function FinalTable({ final }: { final: Pick<NonNullable<CourseDetailResponse["final"]>, "counts" | "cleanup"> & { unowned?: number } }) {
   const { cleanup } = final;
   const cut = cleanup?.cut;
   const heads = ["Shape", "In final course", ...(cleanup ? [`Removed (beyond ${cleanup.limitM} m)`] : []), ...(cut ? [`Cut at ${cleanup?.limitM} m`] : [])];
@@ -39,7 +40,7 @@ export default function FinalTable({ final }: { final: NonNullable<CourseDetailR
           </tbody>
         </table>
       </div>
-      <p className="text-[11px] text-muted-foreground">Shapes no hole lists: {final.unowned}</p>
+      {final.unowned !== undefined && <p className="text-[11px] text-muted-foreground">Shapes no hole lists: {final.unowned}</p>}
       {cleanup ? <p className="text-[11px] text-muted-foreground">Trees cut at the line: {cleanup.treesCut}</p> : <p className="text-[11px] text-muted-foreground">No cleanup record (built by older code).</p>}
       {added > 0 && <p className="text-[11px] text-muted-foreground">Extra pieces from a split: {added}</p>}
       {keptWhole > 0 && <p className="text-[11px] text-muted-foreground">Kept whole beyond the limit (a hole&apos;s only tee or green): {keptWhole}</p>}

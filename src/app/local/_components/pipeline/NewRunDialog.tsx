@@ -5,7 +5,7 @@
 // Same look and focus rules as StartDialog: a fixed overlay, Esc and Cancel close it (not while busy), focus returns to the opener.
 
 import { useEffect, useId, useRef, useState } from "react";
-import { defaultTemplate, folderPrefill, NO_TEMPLATE_TEXT, planLines } from "@/lib/localflow/pipeline/newRunText";
+import { defaultTemplate, folderPrefill, NO_TEMPLATE_TEXT, planLines, REMOVE_LABEL, REMOVE_WARNING, UPLOAD_LABEL, UPLOAD_NOT_SET_UP } from "@/lib/localflow/pipeline/newRunText";
 import type { NewRunPlan, RunListEntry } from "@/lib/localflow/pipeline/types";
 import { postNewRunBody } from "./controlApi";
 import type { ControlFailure } from "./RunControlBar";
@@ -13,7 +13,7 @@ import { ErrorBox } from "./StartDialog";
 
 const FIELD = "min-w-0 rounded border border-border bg-card px-2 py-1 text-sm";
 
-export default function NewRunDialog({ runs, openRun, onCreated, onClose }: { runs: RunListEntry[]; openRun: string | null; onCreated: (id: string) => void; onClose: () => void }) {
+export default function NewRunDialog({ runs, openRun, uploadReady, onCreated, onClose }: { runs: RunListEntry[]; openRun: string | null; uploadReady: boolean; onCreated: (id: string) => void; onClose: () => void }) {
   const titleId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<Element | null>(null);
@@ -26,6 +26,8 @@ export default function NewRunDialog({ runs, openRun, onCreated, onClose }: { ru
   const [name, setName] = useState("");
   const [folder, setFolder] = useState(first === null ? "" : folderPrefill(first));
   const [workers, setWorkers] = useState(String(firstRun?.workers ?? 1));
+  const [upload, setUpload] = useState(uploadReady && firstRun?.upload.on === true);
+  const [removeLocal, setRemoveLocal] = useState(uploadReady && firstRun?.upload.on === true && firstRun.upload.removeLocal);
   const [plan, setPlan] = useState<NewRunPlan | null>(null);
   const [failure, setFailure] = useState<ControlFailure | null>(null);
   const [busy, setBusy] = useState<"check" | "create" | null>(null);
@@ -40,7 +42,7 @@ export default function NewRunDialog({ runs, openRun, onCreated, onClose }: { ru
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") return creatingRef.current ? undefined : closeRef.current();
       if (e.key !== "Tab") return;
-      const items = dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input, select");
+      const items = dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select");
       if (!items || items.length === 0) return;
       const firstItem = items[0];
       const last = items[items.length - 1];
@@ -68,7 +70,22 @@ export default function NewRunDialog({ runs, openRun, onCreated, onClose }: { ru
   const pickTemplate = (id: string) => {
     setTemplate(id);
     setFolder(folderPrefill(id));
-    setWorkers(String(runs.find((r) => r.id === id)?.workers ?? 1));
+    const run = runs.find((r) => r.id === id);
+    setWorkers(String(run?.workers ?? 1));
+    setUpload(uploadReady && run?.upload.on === true);
+    setRemoveLocal(uploadReady && run?.upload.on === true && run.upload.removeLocal);
+    setPlan(null);
+    setFailure(null);
+  };
+
+  const toggleUpload = (on: boolean) => {
+    setUpload(on);
+    if (!on) setRemoveLocal(false);
+    setPlan(null);
+    setFailure(null);
+  };
+  const toggleRemove = (on: boolean) => {
+    setRemoveLocal(on);
     setPlan(null);
     setFailure(null);
   };
@@ -79,7 +96,7 @@ export default function NewRunDialog({ runs, openRun, onCreated, onClose }: { ru
     if (action === "create" && !plan) return;
     setBusy(action === "plan" ? "check" : "create");
     setFailure(null);
-    const body = { template, name, folder, workers: Number(workers) };
+    const body = { template, name, folder, workers: Number(workers), upload, removeLocal };
     const r = await postNewRunBody(action === "plan" ? { action, ...body } : { action, ...body, token: (plan as NewRunPlan).token });
     setBusy(null);
     if (!r.ok) {
@@ -119,6 +136,18 @@ export default function NewRunDialog({ runs, openRun, onCreated, onClose }: { ru
               <span className="text-muted-foreground">Workers</span>
               <input value={workers} onChange={changed(setWorkers)} inputMode="numeric" maxLength={3} autoComplete="off" className={`${FIELD} w-24`} />
             </label>
+            <div className="flex flex-col gap-1">
+              <label className="flex items-start gap-2">
+                <input type="checkbox" checked={upload} disabled={!uploadReady || busy !== null} onChange={(e) => toggleUpload(e.target.checked)} className="mt-1" />
+                <span>{UPLOAD_LABEL}</span>
+              </label>
+              <label className="flex items-start gap-2 pl-6">
+                <input type="checkbox" checked={removeLocal} disabled={!uploadReady || !upload || busy !== null} onChange={(e) => toggleRemove(e.target.checked)} className="mt-1" />
+                <span>{REMOVE_LABEL}</span>
+              </label>
+              {removeLocal && <p className="pl-6 text-xs text-amber-700 dark:text-amber-300">{REMOVE_WARNING}</p>}
+              {!uploadReady && <p className="text-xs text-muted-foreground">{UPLOAD_NOT_SET_UP}</p>}
+            </div>
             {plan && <ul className="flex flex-col gap-0.5 break-words">{planLines(plan).map((l) => <li key={l}>{l}</li>)}</ul>}
           </>
         )}

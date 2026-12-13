@@ -2,7 +2,7 @@
 // No fs, no process. The answer carries no vendor id (the plan line has none, and only these fields are kept).
 
 import { isValidCourseKey } from "@/lib/localflow/config";
-import { STAGES, type CheckedPaths, type ResumeSpec } from "./control";
+import { STAGES, type CheckedPaths, type ResumeSpec, type UploadChoice } from "./control";
 import { isInterrupted } from "./lanes";
 import type { LedgerRow } from "./ledger";
 import type { LaunchRecord } from "./runfile";
@@ -33,6 +33,8 @@ export interface PlanLine {
   /** Present only when the plan line carries them (known step names only). */
   pendingRerun?: number;
   rerun?: { from: string; stages: string[] };
+  /** Present only when the plan line carries a well-formed `upload` object: finished courses this start skips (and so does not upload). Nothing else is read from it. */
+  doneNotUploaded?: number;
 }
 
 /** The plan command: the checked python directly (no caffeinate), `--plan` among the driver flags (before any `--` tail). */
@@ -47,10 +49,13 @@ export const count =(v: unknown): v is number => typeof v === "number" && Number
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
 
 /** A name field: string (cleaned, cut, null when nothing is left) or null; undefined marks a wrong type. */
-export function cleanName(v: unknown): string | null | undefined {
+export const cleanName = (v: unknown): string | null | undefined => cleanNameTo(v, NAME_CHARS);
+
+/** `cleanName` with its own length cut (a separate function, not a parameter: `cleanName` is passed to `.map`). */
+export function cleanNameTo(v: unknown, max: number): string | null | undefined {
   if (v === null) return null;
   if (typeof v !== "string") return undefined;
-  const t = v.replace(CONTROL, "").slice(0, NAME_CHARS).trim();
+  const t = v.replace(CONTROL, "").slice(0, max).trim();
   return t === "" ? null : t;
 }
 
@@ -94,7 +99,14 @@ export function parsePlanLine(stdout: string): PlanLine | null {
   if (count(v.pendingRerun)) line.pendingRerun = v.pendingRerun;
   const rerun = parseRerun(v.rerun);
   if (rerun !== undefined) line.rerun = rerun;
+  const notUploaded = doneNotUploadedOf(v.upload);
+  if (notUploaded !== undefined) line.doneNotUploaded = notUploaded;
   return line;
+}
+
+/** `doneNotUploaded` of the driver's optional `upload` object; undefined for anything malformed. */
+function doneNotUploadedOf(v: unknown): number | undefined {
+  return isObj(v) && count(v.doneNotUploaded) ? v.doneNotUploaded : undefined;
 }
 
 export const joined =(a: string | null, b: string | null, sep: string): string | null => (a !== null && b !== null ? `${a}${sep}${b}` : (a ?? b));
@@ -107,7 +119,7 @@ function lastOf(key: string, last: Map<string, LedgerRow>, markers: ReadonlySet<
 }
 
 /** The answer for the page: counts over the whole list, the first 200 courses with their last state. */
-export function toPlanResponse(run: string, startedAt: string, p: PlanLine, rows: LedgerRow[], markerKeys: ReadonlySet<string>): PlanResponse {
+export function toPlanResponse(run: string, startedAt: string, p: PlanLine, rows: LedgerRow[], markerKeys: ReadonlySet<string>, upload?: UploadChoice): PlanResponse {
   const last = new Map<string, LedgerRow>();
   for (const r of rows) last.set(r.key, r);
   const counts = { fresh: 0, failedBefore: 0, cutOff: 0 };
@@ -120,5 +132,6 @@ export function toPlanResponse(run: string, startedAt: string, p: PlanLine, rows
     run, sha: p.sha, startedAt, rows: p.rows, inScope: p.inScope, done: p.done, skipped: p.skipped, beyondLimit: p.beyondLimit,
     toRun: all.length, shown: all.slice(0, SHOWN_COURSES), counts,
     ...(p.pendingRerun === undefined ? {} : { pendingRerun: p.pendingRerun }), ...(p.rerun === undefined ? {} : { rerun: p.rerun }),
+    ...(upload?.on ? { upload: { on: true as const, removeLocal: upload.removeLocal, doneNotUploaded: p.doneNotUploaded ?? 0 } } : {}),
   };
 }

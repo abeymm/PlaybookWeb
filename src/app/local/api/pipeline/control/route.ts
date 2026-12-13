@@ -18,7 +18,7 @@ const MAX_KEY_CHARS = 64;
 const SHA = /^[0-9a-f]{64}$/;
 const STARTED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 
-type Body = { run: string; action: ControlAction; sha?: string; startedAt?: string; keys?: string[]; from?: string; token?: string };
+type Body = { run: string; action: ControlAction; sha?: string; startedAt?: string; keys?: string[]; from?: string; token?: string; upload?: { on: boolean; removeLocal: boolean } };
 
 /** The "run again" actions take exactly these fields and no others; null for any other shape. */
 function readRerun(v: Record<string, unknown>, run: string, action: "rerunPlan" | "rerun"): Body | null {
@@ -30,6 +30,15 @@ function readRerun(v: Record<string, unknown>, run: string, action: "rerunPlan" 
   if (!goodKeys || typeof from !== "string" || !STEP.test(from)) return null;
   if (action === "rerunPlan") return { run, action, keys: keys as string[], from };
   return typeof token === "string" && SHA.test(token) ? { run, action, keys: keys as string[], from, token } : null;
+}
+
+/** The `upload` field of a resume body: exactly `{on, removeLocal}` (booleans); absent is allowed (the server decides), anything else is a bad body. */
+function readResume(v: Record<string, unknown>, run: string): Body | null {
+  if (Object.hasOwn(v, "sha") || Object.hasOwn(v, "startedAt") || Object.hasOwn(v, "token")) return null;
+  if (!Object.hasOwn(v, "upload")) return { run, action: "resume" };
+  const u = v.upload as Record<string, unknown> | null;
+  const good = typeof u === "object" && u !== null && !Array.isArray(u) && Object.keys(u).sort().join() === "on,removeLocal" && typeof u.on === "boolean" && typeof u.removeLocal === "boolean";
+  return good ? { run, action: "resume", upload: { on: u.on as boolean, removeLocal: u.removeLocal as boolean } } : null;
 }
 
 /** The fields the route reads from the body (`sha` only with "start", and then required); null for anything else. Other fields are never looked at,
@@ -47,9 +56,11 @@ async function readBody(req: Request): Promise<Body | null> {
   const { run, action, sha, startedAt } = v as Record<string, unknown>;
   if (!isValidRunId(run) || typeof action !== "string" || !ACTIONS.has(action)) return null;
   if (action === "rerunPlan" || action === "rerun") return readRerun(v as Record<string, unknown>, run, action);
-  if (action !== "start") return Object.hasOwn(v, "sha") || Object.hasOwn(v, "startedAt") ? null : { run, action: action as ControlAction };
+  if (action === "resume") return readResume(v as Record<string, unknown>, run);
+  if (action !== "start") return Object.hasOwn(v, "sha") || Object.hasOwn(v, "startedAt") || Object.hasOwn(v, "token") ? null : { run, action: action as ControlAction };
   const goodAt = typeof startedAt === "string" && startedAt.length <= 40 && STARTED_AT.test(startedAt);
-  return typeof sha === "string" && SHA.test(sha) && goodAt ? { run, action, sha, startedAt } : null;
+  const { token } = v as Record<string, unknown>;
+  return typeof sha === "string" && SHA.test(sha) && goodAt && typeof token === "string" && SHA.test(token) ? { run, action, sha, startedAt, token } : null;
 }
 
 function answer(action: ControlAction, out: ControlOutcome): NextResponse {
@@ -57,7 +68,7 @@ function answer(action: ControlAction, out: ControlOutcome): NextResponse {
   return NextResponse.json({ error: out.error, detail: out.detail } satisfies ControlError, { status: out.status });
 }
 
-/** POST /local/api/pipeline/control {run, action: "stop" | "pause" | "resume" | "plan" | "start" | "rerunPlan" | "rerun", sha + startedAt (start only, both required), keys + from (rerunPlan and rerun) + token (rerun only; exactly these fields)} → 200 ControlResponse (plan: PlanResponse); 400 bad body, 413 body over 1 KB, 404 run not listed, 409 refused, 500 start failed. */
+/** POST /local/api/pipeline/control {run, action: "stop" | "pause" | "resume" | "plan" | "start" | "rerunPlan" | "rerun", sha + startedAt + token (start only, all required; token = the plan answer's `token`), keys + from (rerunPlan and rerun) + token (rerun only; exactly these fields)} → 200 ControlResponse (plan: PlanResponse); 400 bad body, 413 body over 1 KB, 404 run not listed, 409 refused, 500 start failed. */
 export async function POST(req: Request) {
   const blocked = writeGate(req);
   if (blocked) return blocked;
@@ -78,7 +89,7 @@ export async function POST(req: Request) {
     return plan.ok ? NextResponse.json(plan.plan) : answer("rerunPlan", plan);
   }
   if (body.action === "rerun") return answer("rerun", await rerunStart(r.root, body.run, body.keys as string[], body.from as string, body.token as string));
-  if (body.action === "start") return answer("start", await startRun(r.root, body.run, body.sha as string, body.startedAt as string));
-  const out = body.action === "stop" ? requestStop(r.root, body.run) : body.action === "pause" ? requestPause(r.root, body.run) : await resumeRun(r.root, body.run);
+  if (body.action === "start") return answer("start", await startRun(r.root, body.run, body.sha as string, body.startedAt as string, body.token as string));
+  const out = body.action === "stop" ? requestStop(r.root, body.run) : body.action === "pause" ? requestPause(r.root, body.run) : await resumeRun(r.root, body.run, undefined, body.upload);
   return answer(body.action, out);
 }

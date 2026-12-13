@@ -5,7 +5,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
-import { courseLine, PENDING_NOTE, RERUN_INTRO, RERUN_STARTED, stepsLine } from "@/lib/localflow/pipeline/rerunText";
+import { courseLine, PENDING_NOTE, RERUN_INTRO, RERUN_STARTED, rerunUploadLine, stepsLine } from "@/lib/localflow/pipeline/rerunText";
 import type { PlanResponse } from "@/lib/localflow/pipeline/types";
 import { postControlBody } from "./controlApi";
 import type { ControlFailure } from "./RunControlBar";
@@ -90,6 +90,7 @@ export default function RerunDialog({ runId, courseKey, courseName, stages, onCl
   };
 
   const steps = plan ? stepsLine(plan) : null;
+  const uploadLine = plan ? rerunUploadLine(plan.upload) : null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2">
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex max-h-full w-[calc(100vw-1rem)] max-w-md min-w-0 flex-col gap-3 overflow-y-auto rounded border border-border bg-card p-4 text-sm shadow-lg">
@@ -113,6 +114,7 @@ export default function RerunDialog({ runId, courseKey, courseName, stages, onCl
               <div className="flex min-w-0 flex-col gap-0.5">
                 <div className="break-words font-medium">{courseLine(plan, courseName)}</div>
                 {steps && <div className="break-words">{steps}</div>}
+                {uploadLine && <div className="break-words">{uploadLine}</div>}
               </div>
             )}
             {failure && <ErrorBox failure={failure} />}

@@ -42,6 +42,7 @@ export default function PipelineBoard() {
   const params = useSearchParams();
   const runsPoll = usePolling<RunsResponse>("/local/api/pipeline/runs", RUNS_POLL_MS);
   const runs = runsPoll.data?.runs ?? null;
+  const uploadReady = runsPoll.data?.uploadReady === true;
   const selected = runs ? pickDefaultRun(runs, params.get("run")) : null;
   const boardUrl = selected ? `/local/api/pipeline/board?run=${encodeURIComponent(selected)}` : null;
   const fastUntil = useRef<{ run: string; until: number } | null>(null);
@@ -82,17 +83,17 @@ export default function PipelineBoard() {
           hint="The setting LOCAL_PIPELINE_RUNS_ROOT must hold the absolute path of the data folder with the batch run folders. A run appears as soon as its state/run.json exists."
         />
       )}
-      {runs && runs.length === 0 && <div><NewRunButton runs={runs} openRun={null} onCreated={created} /></div>}
+      {runs && runs.length === 0 && <div><NewRunButton runs={runs} openRun={null} uploadReady={uploadReady} onCreated={created} /></div>}
       {runs && runs.length > 0 && (
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
             <RunPicker runs={runs} selected={selected} run={board?.run ?? null} onSelect={select} />
-            <NewRunButton runs={runs} openRun={selected} onCreated={created} />
+            <NewRunButton runs={runs} openRun={selected} uploadReady={uploadReady} onCreated={created} />
           </div>
           {startingRun !== null && !runs.some((r) => r.id === startingRun) && (
             <p className="text-xs text-muted-foreground">The run is starting. It will appear in the run list shortly.</p>
           )}
-          {board && <RunControlBar key={board.run.id} runId={board.run.id} control={board.control} current={board.current} onDone={onControlDone} />}
+          {board && <RunControlBar key={board.run.id} runId={board.run.id} control={board.control} current={board.current} upload={runs.find((r) => r.id === board.run.id)?.upload} onDone={onControlDone} />}
           {staleError && runs && (
             <p className="text-xs text-muted-foreground">last update failed: {staleError.message}</p>
           )}

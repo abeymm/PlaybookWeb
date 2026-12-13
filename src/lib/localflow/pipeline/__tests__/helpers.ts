@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { startToken } from "../control";
 import os from "node:os";
 import path from "node:path";
 
@@ -79,3 +80,6 @@ export const timingJson = (key: string, stages: Record<string, string>, extra: R
   info: { seed: { golfapiLongId: LONG1, holes: 18, scorecardHoles: 18, tags: { name: "Some Golf Links", "golf:par": "72" } } },
   skipped: {}, total_s: 10, ...extra,
 });
+
+/** The confirm token of a plain start (no upload) for the work list hash and run start time of a preview. */
+export const startTok = (sha: string, startedAt: string): string => startToken(sha, startedAt, { on: false, removeLocal: false });

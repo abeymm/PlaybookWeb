@@ -1,0 +1,93 @@
+// archiveText.ts — pure: the words of the upload and removal facts on the board and the course page. Client-safe.
+
+import { localTime } from "./format";
+import type { ArchiveTotals, BoardArchive, CourseArchive, SummarySources } from "./types";
+
+/** `tone` picks the colour (a key of STATUS_CLASS): ok, paused (amber), failed (red), stopped (neutral). */
+export interface ArchiveChip {
+  text: string;
+  tone: "ok" | "paused" | "failed" | "stopped";
+}
+
+/** The chips of one board row: one for the upload state (none for "none") and a warning when removal was not finished. */
+export function archiveChips(a: Pick<BoardArchive, "upload" | "local" | "keptForReview" | "removalIncomplete">): ArchiveChip[] {
+  const chips: ArchiveChip[] = [];
+  if (a.upload === "uploaded") {
+    chips.push({ text: a.local === "removed" ? "Uploaded · local files removed" : a.keptForReview ? "Uploaded · kept for review" : "Uploaded", tone: "ok" });
+  } else if (a.upload === "changed") chips.push({ text: "Changed since upload", tone: "paused" });
+  else if (a.upload === "failed") chips.push({ text: "Upload failed", tone: "failed" });
+  else if (a.upload === "trial") chips.push({ text: "Trial only", tone: "stopped" });
+  if (a.removalIncomplete) chips.push({ text: "Removal not finished", tone: "paused" });
+  return chips;
+}
+
+const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
+
+/** "0 B", "1.5 KiB", "3.0 GiB"; "–" for null. */
+export function formatBytes(bytes: number | null): string {
+  if (bytes === null) return "–";
+  let n = bytes;
+  let u = 0;
+  while (n >= 1024 && u < UNITS.length - 1) {
+    n /= 1024;
+    u += 1;
+  }
+  return u === 0 ? `${n} B` : `${n.toFixed(1)} ${UNITS[u]}`;
+}
+
+/** The one-line run total; null when no course has a push row or a receipt. */
+export function totalsLine(t: ArchiveTotals): string | null {
+  if (t.courses === 0) return null;
+  const parts = [`Uploaded ${t.uploaded}`, `local files removed ${t.removed}`, `${formatBytes(t.bytesUploaded)} uploaded`, `${formatBytes(t.bytesOnMac)} still on this Mac`];
+  if (t.failed > 0) parts.push(`${t.failed} ${t.failed === 1 ? "upload" : "uploads"} failed`);
+  return parts.join(" · ");
+}
+
+/** The panel at the top of a course page whose local files are gone. Says only what the console knows: the course was uploaded and its files are not here. */
+export function removedPanelText(pushedAt: string | null): string {
+  const t = pushedAt === null ? Number.NaN : Date.parse(pushedAt);
+  const on = Number.isFinite(t) ? ` on ${new Date(t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}` : "";
+  return `This course was uploaded${on}. ${FILES_GONE} Hole maps and shapes cannot be shown. Bringing a course back from the archive is not built yet.`;
+}
+
+/** "40 files · 2.0 KiB · DEEP_ARCHIVE · Dec 12, 12:00": only what is known; "" when nothing is. */
+export function uploadFacts(a: Pick<CourseArchive, "files" | "bytes" | "storageClass" | "pushedAt">): string {
+  return [
+    a.files === null ? null : `${a.files} ${a.files === 1 ? "file" : "files"}`,
+    a.bytes === null ? null : formatBytes(a.bytes),
+    a.storageClass,
+    a.pushedAt === null ? null : localTime(a.pushedAt),
+  ].filter((p): p is string => p !== null).join(" · ");
+}
+
+/** The sources that are known, one line each. */
+export function sourceLines(s: SummarySources): string[] {
+  return [
+    s.naipYear === null ? null : `Picture year: ${s.naipYear}`,
+    s.cutoutYear === null ? null : `Cut-out picture year: ${s.cutoutYear}`,
+    s.lidarYear === null ? null : `Lidar year: ${s.lidarYear}`,
+    s.treeSource === null ? null : `Tree source: ${s.treeSource}`,
+    s.demSource === null ? null : `Elevation source: ${s.demSource}`,
+  ].filter((l): l is string => l !== null);
+}
+
+const FILES_GONE = "Its local files are not on this Mac.";
+export const REMOVED_REASON = "This course was uploaded and its local files are not on this Mac. Run again is not possible until it is brought back.";
+export const MISSING_REASON = "The course files are not on this Mac.";
+/** The 404 text for hole, merged and final of a course whose local files are gone. */
+export const GONE_404 = "local files are not on this Mac";
+
+// One home for the upload sentences of the plan text, the new run text, the run header and the resume confirm.
+export const UPLOAD_ON = "Upload: on.";
+export const UPLOAD_ON_REMOVE = "Upload: on. Local files are removed after a checked upload.";
+export const RUN_UPLOADS = "This run uploads each finished course.";
+export const RUN_UPLOADS_REMOVES = "This run uploads each finished course and then removes its local files.";
+
+/** The upload line of a plan or a new run's check, from its two choices. */
+export const uploadOnLine = (removeLocal: boolean): string => (removeLocal ? UPLOAD_ON_REMOVE : UPLOAD_ON);
+
+/** The one short sentence about a run's upload choice; null for a run without upload. */
+export const runUploadSentence = (u: { on: boolean; removeLocal: boolean } | undefined): string | null => (u?.on ? (u.removeLocal ? RUN_UPLOADS_REMOVES : RUN_UPLOADS) : null);
+
+/** True when a course's local folder is known to be gone (removed after upload, or missing). Unknown archive facts count as not gone. */
+export const folderGone = (a: { local: string } | undefined | null): boolean => a?.local === "removed" || a?.local === "missing";

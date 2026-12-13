@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { attemptRows, attemptStartOf, buildCourseDetail, pickQc, writtenBeforeAttempt, type CourseFacts } from "../coursedetail";
+import { MISSING_REASON, REMOVED_REASON } from "../archiveText";
 import { parseRunFile } from "../runfile";
 import { parseTiming } from "../stages";
 import type { LedgerRow } from "../ledger";
@@ -310,5 +311,37 @@ describe("buildCourseDetail: stage strip of a run again", () => {
     const a = buildCourseDetail(facts({ rows: [row({ attempt: 1 }), row({ attempt: 2, rerunFrom: "trees" })] })).attempts;
     expect(a[0].rerunFrom).toBe("trees");
     expect(Object.keys(a[1])).not.toContain("rerunFrom");
+  });
+});
+
+describe("buildCourseDetail archive facts", () => {
+  const archive = (over: Record<string, unknown> = {}) => ({
+    upload: "uploaded", local: "removed", keptForReview: false, removalAsked: true, removalIncomplete: false,
+    files: 4, bytes: 40, storageClass: "DEEP_ARCHIVE", pushedAt: T2, extra: "must not be copied", ...over,
+  }) as unknown as NonNullable<CourseFacts["archive"]>;
+  it("a response without archive facts has neither block", () => {
+    const d = buildCourseDetail(facts({ rows: [row()] }));
+    expect(Object.keys(d)).not.toContain("archive");
+    expect(Object.keys(d)).not.toContain("summary");
+  });
+  it("copies only the archive fields and passes the summary through", () => {
+    const d = buildCourseDetail(facts({ rows: [row()], archive: archive(), summary: null }));
+    expect(d.archive).toEqual({ upload: "uploaded", local: "removed", keptForReview: false, removalAsked: true, removalIncomplete: false, files: 4, bytes: 40, storageClass: "DEEP_ARCHIVE", pushedAt: T2 });
+    expect(d.summary).toBeNull();
+  });
+  it("run again is empty with a reason when the folder is removed or missing, even if steps were offered", () => {
+    const base = { rows: [row()], rerunStages: ["osmfill"], driverAlive: false, live: false };
+    expect(buildCourseDetail(facts({ ...base, archive: archive() })).rerun).toEqual({ stages: [], reason: REMOVED_REASON });
+    expect(buildCourseDetail(facts({ ...base, archive: archive({ local: "missing" }) })).rerun).toEqual({ stages: [], reason: MISSING_REASON });
+    expect(buildCourseDetail(facts({ ...base, archive: archive({ local: "present" }) })).rerun).toEqual({ stages: ["osmfill"] });
+  });
+  it("a course with a result but no folder gets the reason, not an offer", () => {
+    const base = { rerunStages: ["osmfill"], driverAlive: false, live: false };
+    const gone = { stages: [], reason: MISSING_REASON };
+    expect(buildCourseDetail(facts({ ...base, rows: [row({ status: "failed", failureClass: "boom" })], folderExists: false })).rerun).toEqual(gone);
+    expect(buildCourseDetail(facts({ ...base, rows: [row()], folderExists: false })).rerun).toEqual(gone);
+    expect(buildCourseDetail(facts({ ...base, rows: [row()], folderExists: true })).rerun).toEqual({ stages: ["osmfill"] });
+    expect(buildCourseDetail(facts({ ...base, rows: [row()] })).rerun).toEqual({ stages: ["osmfill"] });
+    expect(buildCourseDetail(facts({ ...base, rows: [], folderExists: false })).rerun).toBeNull(); // never ran: pending, no reason
   });
 });

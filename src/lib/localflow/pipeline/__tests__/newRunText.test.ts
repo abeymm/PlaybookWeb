@@ -3,9 +3,9 @@ import { defaultTemplate, folderPrefill, planLines, NO_TEMPLATE_TEXT, RETRY_TEXT
 import type { NewRunPlan, RunListEntry } from "../types";
 
 const plan = (over: Partial<NewRunPlan> = {}): NewRunPlan => ({
-  ok: true, run: "grp/n1", steps: ["seed", "generate"], workers: 3, timeoutMin: null, pictureYear: null, notCopied: [], freeGiB: 12.5, retry: false, token: "a".repeat(64), ...over,
+  ok: true, run: "grp/n1", steps: ["seed", "generate"], workers: 3, timeoutMin: null, pictureYear: null, notCopied: [], freeGiB: 12.5, retry: false, token: "a".repeat(64), upload: { on: false, removeLocal: false }, ...over,
 });
-const entry = (id: string, canCopy: boolean): RunListEntry => ({ id, hasRunFile: true, hasLedger: true, startedAt: null, changedAt: null, live: false, workers: 2, canCopy });
+const entry = (id: string, canCopy: boolean): RunListEntry => ({ id, hasRunFile: true, hasLedger: true, startedAt: null, changedAt: null, live: false, workers: 2, canCopy, upload: { on: false, removeLocal: false } });
 
 describe("planLines", () => {
   it("plain lines for a small plan", () => {

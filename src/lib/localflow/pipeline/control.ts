@@ -32,7 +32,9 @@ export interface ControlFacts {
 
 const KNOWN_SECRETS = ["PLAYBOOK_ID_SECRET", "GOLFAPI_KEY"];
 export const DRIVER_VALUE = new Set(["--worklist", "--db-dir", "--out-root", "--shards", "--limit", "--workers", "--timeout-min", "--max-frame-m", "--id-col", "--key-col", "--class-col", "--shard-col", "--stages"]);
-const DRIVER_BOOL = new Set(["--allow-partial-greens", "--allow-centerline-fallback", "--cutout"]);
+const PUSH_ROOT = "--push-root";
+const DELETE_LOCAL = "--delete-local-after-push";
+const DRIVER_BOOL = new Set(["--allow-partial-greens", "--allow-centerline-fallback", "--cutout", PUSH_ROOT, DELETE_LOCAL]);
 const TAIL_VALUE = new Set(["--labeler-model", "--bunker-model", "--green-model", "--green-osm-index"]);
 const TAIL_BOOL = new Set(["--read-stats"]);
 const MODEL_FLAGS = ["--labeler-model", "--bunker-model", "--green-model"];
@@ -75,11 +77,34 @@ function walk(tokens: string[], valueFlags: Set<string>, boolFlags: Set<string>)
   return { values };
 }
 
-/** The specific sentences for uploads and non-main passes (matched by prefix, so abbreviations get them too). */
+const TERMINAL_UPLOAD = (f: string): string => `This run uploads with settings given in the terminal (${shownFlag(f)}). Resume it from the terminal.`;
+export const REMOVE_WITHOUT_UPLOAD = "This start removes local files without an upload.";
+export const NO_PUSH_ROOT = "This run uploads finished courses, and upload is not set up on this console. Set PLAYBOOK_PUSH_ROOT where the console is started.";
+
+/** True when the console's own environment has a non-empty PLAYBOOK_PUSH_ROOT. Only this boolean ever leaves the server. */
+export const pushRootSet = (env: Record<string, string | undefined>): boolean => (env.PLAYBOOK_PUSH_ROOT ?? "") !== "";
+
+/** The first upload setting a recorded start may not carry, else null. Only a BARE --push-root (nothing after it, or another flag) and the
+ *  full --delete-local-after-push are allowed; every other form, value, other --push* flag and abbreviation is a terminal setting. */
+function terminalUploadFlag(tokens: string[]): string | null {
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok.startsWith("--")) continue;
+    const name = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
+    const exact = tok === PUSH_ROOT || tok === DELETE_LOCAL;
+    if (name === PUSH_ROOT && tok === PUSH_ROOT) {
+      const next = tokens[i + 1];
+      if (next !== undefined && !next.startsWith("--")) return name;
+    } else if (!exact && (name.startsWith("--push") || abbreviates(name, DELETE_LOCAL))) return name;
+  }
+  return null;
+}
+
+/** The specific sentence for settings given in the terminal and for non-main passes (matched by prefix, so abbreviations get them too). */
 function specificFlag(tokens: string[]): string | null {
+  const up = terminalUploadFlag(tokens);
+  if (up !== null) return TERMINAL_UPLOAD(up);
   const names = tokens.filter((t) => t.startsWith("--")).map((t) => (t.includes("=") ? t.slice(0, t.indexOf("=")) : t));
-  const up = names.find((f) => f.startsWith("--push") || abbreviates(f, "--delete-local-after-push"));
-  if (up) return `This run uploads or deletes files (${shownFlag(up)}). Resume it from the terminal.`;
   const other = names.find((f) => ["--reprocess", "--retry-sidecar", "--summary"].some((t) => abbreviates(f, t)));
   return other ? `This start was not a main pass (${shownFlag(other)}). The console resumes the main pass only.` : null;
 }
@@ -105,9 +130,15 @@ function badValue(driver: Map<string, string | true>): string | null {
   return null;
 }
 
+export interface UploadChoice {
+  on: boolean;
+  removeLocal: boolean;
+}
+
 interface ParsedLaunch {
   driver: Map<string, string | true>;
   tail: Map<string, string | true>;
+  upload: UploadChoice;
 }
 
 export function parseLaunchArgv(argv: string[]): ParsedLaunch | string {
@@ -120,8 +151,24 @@ export function parseLaunchArgv(argv: string[]): ParsedLaunch | string {
   const bad = badValue(driver.values);
   if (bad) return bad;
   const tail = walk(cut < 0 ? [] : argv.slice(cut + 1), TAIL_VALUE, TAIL_BOOL);
-  return "blocked" in tail ? tail.blocked : { driver: driver.values, tail: tail.values };
+  if ("blocked" in tail) return tail.blocked;
+  const upload = { on: driver.values.has(PUSH_ROOT), removeLocal: driver.values.has(DELETE_LOCAL) };
+  return upload.removeLocal && !upload.on ? REMOVE_WITHOUT_UPLOAD : { driver: driver.values, tail: tail.values, upload };
 }
+
+const NO_UPLOAD: UploadChoice = { on: false, removeLocal: false };
+
+/** The upload choice of a recorded start; off when it does not parse. */
+export function uploadOf(l: LaunchRecord): UploadChoice {
+  const parsed = parseLaunchArgv(l.argv);
+  return typeof parsed === "string" ? NO_UPLOAD : parsed.upload;
+}
+
+export const UPLOAD_CHANGED = "This run's upload setting changed. Look at the run again, then resume.";
+
+/** True when what the page showed about upload is what the run's recorded start says now. No statement counts as "no upload". */
+export const uploadShownMatches = (shown: UploadChoice | undefined, actual: UploadChoice): boolean =>
+  shown === undefined ? !actual.on : shown.on === actual.on && shown.removeLocal === actual.removeLocal;
 
 function checkAbsolute(l: LaunchRecord): string | null {
   if (!path.isAbsolute(l.python)) return RELATIVE("python");
@@ -220,12 +267,17 @@ function launchBlocker(run: RunFile, facts: ControlFacts, want?: { sha: string |
   if (l === null || run.controlVersion < 1) {
     return "This run was started by older driver code that did not record its start command. Start it again from the terminal with the same folder name.";
   }
-  if (l.argv.includes("<redacted>")) return "The recorded start command holds a hidden value, so the console cannot rebuild it. Start it again from the terminal.";
+  if (l.argv.includes("<redacted>")) {
+    const cutAt = l.argv.indexOf("--");
+    const terminal = terminalUploadFlag(cutAt < 0 ? l.argv : l.argv.slice(0, cutAt)); // an upload value hidden by the driver is the more exact reason
+    return terminal !== null ? TERMINAL_UPLOAD(terminal) : "The recorded start command holds a hidden value, so the console cannot rebuild it. Start it again from the terminal.";
+  }
   if (l.argv.some((t) => t === "--plan" || t.startsWith("--plan=") || isRerunFlag(t))) return NOT_NORMAL_START;
   const early = checkAbsolute(l);
   if (early) return early;
   const parsed = parseLaunchArgv(l.argv);
   if (typeof parsed === "string") return parsed;
+  if (parsed.upload.on && !pushRootSet(facts.serverEnv)) return NO_PUSH_ROOT;
   const wl = parsed.driver.get("--worklist") as string;
   return checkPython(l, facts) ?? checkScript(l, facts) ?? checkPaths(l, parsed, facts) ?? checkEnv(l, facts) ?? checkSecrets(l, facts)
     ?? checkHash(wl, facts, want);
@@ -294,9 +346,15 @@ export function rerunInputBlocker(run: RunFile, keys: unknown, from: unknown): s
   return typeof from === "string" && rerunStagesFor(run).includes(from) ? null : BAD_RERUN_FROM;
 }
 
-/** What a run-again check confirms: SHA-256 hex over the fresh work list hash, the run's `startedAt`, the keys sorted and the step. */
-export function rerunToken(sha: string, startedAt: string, keys: string[], from: string): string {
-  return crypto.createHash("sha256").update(JSON.stringify([sha, startedAt, [...keys].sort(), from])).digest("hex");
+/** What a run-again check confirms: SHA-256 hex over the fresh work list hash, the run's `startedAt`, the keys sorted, the step and the parsed upload choice. */
+export function rerunToken(sha: string, startedAt: string, keys: string[], from: string, upload: UploadChoice): string {
+  return crypto.createHash("sha256").update(JSON.stringify([sha, startedAt, [...keys].sort(), from, upload.on, upload.removeLocal])).digest("hex");
+}
+
+/** What a plain start's check confirms: SHA-256 hex over the work list hash, the run's `startedAt` and the parsed upload choice
+ *  (so a run.json rewritten after the preview, with the same `startedAt` and other upload flags, is refused). */
+export function startToken(sha: string, startedAt: string, upload: UploadChoice): string {
+  return crypto.createHash("sha256").update(JSON.stringify(["start", sha, startedAt, upload.on, upload.removeLocal])).digest("hex");
 }
 
 /** The run-again command: the recorded argv with the two flags (and `--plan` for a preview) put before the `--` separator, so they stay driver flags.
@@ -343,25 +401,32 @@ const CLEAN_EXACT = new Set([
   "PLAYBOOK_PRINT_CACHE", "PLAYBOOK_NAIP_SOURCE_CACHE", "PLAYBOOK_NAIP_SOURCE_CACHE_MAX_MB", "PLAYBOOK_NAIP_OFFLINE", "PLAYBOOK_LIDAR_OFFLINE",
   "PLAYBOOK_ELEV_OFFLINE", "PLAYBOOK_ALLOW_CENTERLINE_FALLBACK", "PLAYBOOK_READ_STATS", "PLAYBOOK_NAIP_TRACE", "PLAYBOOK_STAGE",
 ]);
+const PUSH_ROOT_ENV = "PLAYBOOK_PUSH_ROOT";
+const PUSH_CLASS_ENV = "PLAYBOOK_PUSH_STORAGE_CLASS";
+const PUSH_CLASSES = new Set(["STANDARD", "STANDARD_IA", "GLACIER_IR"]);
 const LIST_PREFIXES = ["CD_", "CLOUD_SOURCES_"];
 const WEB_EXACT = new Set(["NODE_ENV", "NODE_OPTIONS", "PORT"]);
 const WEB_PREFIXES = ["NEXT_", "__NEXT", "BOOK_", "LOCAL_", "TURBOPACK"];
 
 const isCleared = (n: string): boolean =>
   CLEAN_EXACT.has(n) || LIST_PREFIXES.some((p) => n.startsWith(p)) || WEB_EXACT.has(n) || WEB_PREFIXES.some((p) => n.startsWith(p))
-  || KNOWN_SECRETS.includes(n) || n === "PLAYBOOK_PUSH_ROOT";
+  || KNOWN_SECRETS.includes(n) || n === PUSH_ROOT_ENV || n === PUSH_CLASS_ENV;
 
 /** Secret-looking names are dropped from the console's environment, except AWS_* (the driver may need the owner's AWS credentials). */
 const looksSecret = (n: string): boolean => /SECRET|KEY|TOKEN|PASSWORD/i.test(n) && !n.startsWith("AWS_");
 
-/** A new environment for the resumed driver; `baseEnv` and `launch` are not changed. Only CD_UPLOAD=none and a 4-digit NAIP year come from the run. */
-export function childEnv(baseEnv: Record<string, string | undefined>, launch: LaunchRecord, secrets: Record<string, string>): Record<string, string> {
+/** A new environment for the resumed driver; `baseEnv` and `launch` are not changed. Only CD_UPLOAD=none and a 4-digit NAIP year come from the run.
+ *  `upload` (the argv has a bare --push-root): the archive root, and the storage class when it is one of the three allowed, come from the console's own environment. */
+export function childEnv(baseEnv: Record<string, string | undefined>, launch: LaunchRecord, secrets: Record<string, string>, upload = false): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [n, v] of Object.entries(baseEnv)) if (v !== undefined && !isCleared(n) && !looksSecret(n)) out[n] = v;
   out.CD_UPLOAD = "none";
   const year = launch.env.CLOUD_SOURCES_NAIP_YEAR;
   if (year !== undefined && /^\d{4}$/.test(year)) out.CLOUD_SOURCES_NAIP_YEAR = year;
   for (const n of KNOWN_SECRETS) if (secrets[n]) out[n] = secrets[n];
+  const klass = baseEnv[PUSH_CLASS_ENV];
+  if (upload && pushRootSet(baseEnv)) out[PUSH_ROOT_ENV] = baseEnv[PUSH_ROOT_ENV] as string;
+  if (upload && klass !== undefined && PUSH_CLASSES.has(klass)) out[PUSH_CLASS_ENV] = klass;
   return out;
 }
 
