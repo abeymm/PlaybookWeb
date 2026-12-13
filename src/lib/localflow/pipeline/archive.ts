@@ -12,6 +12,7 @@
 //           removed   no folder and the upload is "uploaded"
 //           missing   no folder, not uploaded, and a finished row exists
 //   keptForReview, removalAsked: from the newest row whose push result is "ok" (one row for both)
+//   existsDifferent, different, differentFiles: from the newest row that has a push, when its result is exists-different and it is also the newest row of the course
 //   alreadyThere: from the newest row that has a push; uploadOnly: from the newest row (an attempt that only retried the upload)
 //   removalIncomplete: removal asked, not kept for review, the folder exists, and no finished row came after that push
 // A receipt describes the archive copy: its facts are given for "uploaded" and "changed".
@@ -36,7 +37,7 @@ export interface ArchiveFacts extends CourseArchive {
   summary: CourseSummary | null;
 }
 
-const FAILED: ReadonlySet<PushResult> = new Set<PushResult>(["upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "folder-changed"]);
+const FAILED: ReadonlySet<PushResult> = new Set<PushResult>(["upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "folder-changed", "exists-different"]);
 
 /** The five allowed fields of a parsed receipt file; null for a wrong shape, a bad attempt, or a receipt that names another course. */
 export function parseReceipt(value: unknown, key: string): PushReceipt | null {
@@ -100,6 +101,9 @@ export function deriveArchive(rows: LedgerRow[], receipt: PushReceipt | null, fo
   const alreadyThere = newestPush?.alreadyThere;
   return {
     ...(newestPush?.result === "folder-changed" ? { folderChanged: true as const } : {}),
+    ...(newestPush?.result === "exists-different" && rows[rows.length - 1]?.push === newestPush // only while no later attempt row came after it
+      ? { existsDifferent: true as const, ...(newestPush.different === undefined ? {} : { different: newestPush.different }), ...(newestPush.differentFiles === undefined ? {} : { differentFiles: newestPush.differentFiles }) }
+      : {}),
     ...(alreadyThere === undefined ? {} : { alreadyThere }), ...(rows[rows.length - 1]?.uploadOnly === true ? { uploadOnly: true as const } : {}),
     upload, local, keptForReview, removalAsked, removalIncomplete: removalAsked && !keptForReview && folderExists && !finishedAfter,
     files: facts ? receipt.files : null, bytes: facts ? receipt.bytes : null, storageClass: facts ? receipt.storageClass : null,

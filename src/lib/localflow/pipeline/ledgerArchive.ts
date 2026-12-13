@@ -8,7 +8,7 @@ import { LONG_DIGIT_RUN, safeToken } from "./redact";
 import type { CourseSummary, PushRecord, PushResult, SummarySources } from "./types";
 
 export const PUSH_RESULTS: ReadonlySet<string> = new Set<PushResult>([
-  "ok", "dry-run", "upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "skipped-no-verdict", "folder-changed",
+  "ok", "dry-run", "upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "skipped-no-verdict", "folder-changed", "exists-different",
 ]);
 const MAX_MAP = 100;
 /** The name is kept longer than it is shown: the server hides vendor ids first and then cuts it to the display length (a cut must not leave a piece of an id). */
@@ -70,12 +70,40 @@ export function parseSummary(v: unknown): CourseSummary | null {
   };
 }
 
+const MAX_DIFFERENT_FILES = 20;
+const MAX_FILE_NAME = 300;
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
+const VENDOR_ID_RUN = /\d{10}/;
+
+/** One archive file name relative to the course folder, or null: not a string, empty, over 300 characters, absolute, a `..` segment, a control character or a run of 10 or more digits. */
+function archiveFileName(v: unknown, key: string | undefined): string | null {
+  if (typeof v !== "string" || v === "" || v.length > MAX_FILE_NAME || v.startsWith("/")) return null;
+  const withoutKey = key ? v.split(key).join("") : v; // the row's own course key may hold a long digit run; the name is kept as written
+  if (CONTROL_CHAR.test(v) || VENDOR_ID_RUN.test(withoutKey) || v.split(/[\\/]/).includes("..")) return null;
+  return v;
+}
+
+/** The first 20 acceptable names of an array; null when it is not an array. */
+function differentFilesOf(v: unknown, key: string | undefined): string[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: string[] = [];
+  for (const x of v.slice(0, 1000)) {
+    const name = archiveFileName(x, key);
+    if (name !== null) out.push(name);
+    if (out.length >= MAX_DIFFERENT_FILES) break;
+  }
+  return out;
+}
+
 /** The ledger row's `push`, or null when it is not an object or its `result` is not a known value. */
-export function parsePush(v: unknown): PushRecord | null {
+export function parsePush(v: unknown, courseKey?: string): PushRecord | null {
   if (!isObj(v) || typeof v.result !== "string" || !PUSH_RESULTS.has(v.result)) return null;
   const alreadyThere = nonNeg(v.alreadyThere);
+  const different = nonNeg(v.different);
+  const differentFiles = differentFilesOf(v.differentFiles, courseKey);
   return {
     ...(alreadyThere === null ? {} : { alreadyThere }),
+    ...(different === null ? {} : { different }), ...(differentFiles === null ? {} : { differentFiles }),
     result: v.result as PushResult, files: nonNeg(v.files), bytes: nonNeg(v.bytes), storageClass: safeToken(v.storageClass),
     seconds: typeof v.seconds === "number" && Number.isFinite(v.seconds) && v.seconds >= 0 ? v.seconds : null,
     keptForReview: v.keptForReview === true, removeLocal: v.removeLocal === true,

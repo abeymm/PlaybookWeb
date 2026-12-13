@@ -6,7 +6,7 @@ import { parseLedger } from "../ledger";
 import { parsePush } from "../ledgerArchive";
 import { parsePlanLine, toPlanResponse } from "../plan";
 import { archiveTotals, deriveArchive } from "../archive";
-import { archiveChips, uploadNotes } from "../archiveText";
+import { archiveChips, existsDifferentText, uploadNotes } from "../archiveText";
 import { buildBoard, isPushFailed } from "../lanes";
 import { stageCells } from "../stages";
 import { buildCourseDetail, type CourseFacts } from "../coursedetail";
@@ -269,5 +269,76 @@ describe("E: resume and plan sentences", () => {
     expect(uploadLines({ on: true, removeLocal: false, doneNotUploaded: 0, uploadOnly: 0 })).toEqual(["Upload: on."]);
     expect(uploadLines({ on: true, removeLocal: false, doneNotUploaded: 0, uploadOnly: 2 })).toEqual(["Upload: on.", "2 failed uploads will be retried. Their steps are not run again."]);
     expect(uploadLines({ on: true, removeLocal: false, doneNotUploaded: 0, uploadOnly: 1 })).toEqual(["Upload: on.", "1 failed upload will be retried. Its steps are not run again."]);
+  });
+});
+
+describe("exists-different upload result", () => {
+  const push = (o: Record<string, unknown> = {}) => ({ result: "exists-different", files: 36, bytes: 123, storageClass: "GLACIER_IR", folderSha256: SHA, alreadyThere: 25, different: 3, differentFiles: ["_manifest.json", "qc.json", "timing.json"], seconds: 0.4, error: "3 files are already in the archive and are not the same", ...o });
+  const changedRow = (o: Record<string, unknown> = {}) => failedPush({ push: parsePush(push(o))! });
+  it("is a known push result and keeps different and differentFiles, never the hash", () => {
+    const p = parsePush(push())!;
+    expect(p.result).toBe("exists-different");
+    expect(p.different).toBe(3);
+    expect(p.differentFiles).toEqual(["_manifest.json", "qc.json", "timing.json"]);
+    expect(JSON.stringify(p)).not.toContain(SHA);
+  });
+  it("different is a whole number of 0 or more, else absent", () => {
+    for (const bad of [-1, 1.5, "3", null, 2 ** 60]) expect(Object.keys(parsePush(push({ different: bad }))!)).not.toContain("different");
+    expect(parsePush(push({ different: 0 }))!.different).toBe(0);
+  });
+  it("differentFiles drops unsafe entries and keeps at most 20", () => {
+    const bad = [5, "", "a".repeat(301), "/etc/x", "a/../b", "..", "a\u0007b", "x12345678901.json", null, {}];
+    expect(parsePush(push({ differentFiles: [...bad, "ok/a.json"] }))!.differentFiles).toEqual(["ok/a.json"]);
+    const many = Array.from({ length: 30 }, (_, i) => `f${i}.json`);
+    expect(parsePush(push({ differentFiles: many }))!.differentFiles).toEqual(many.slice(0, 20));
+    expect(Object.keys(parsePush(push({ differentFiles: "x" }))!)).not.toContain("differentFiles");
+    expect(parsePush(push({ differentFiles: ["a".repeat(300), "a".repeat(301)] }))!.differentFiles).toEqual(["a".repeat(300)]);
+  });
+  it("counts as a failed upload", () => {
+    const a = deriveArchive([changedRow()], null, true);
+    expect(a.upload).toBe("failed");
+    expect(archiveTotals([{ archive: a, folderExists: true }]).failed).toBe(1);
+    expect(a.existsDifferent).toBe(true);
+    expect(a.different).toBe(3);
+  });
+  it("is cleared by a later push", () => {
+    const later = deriveArchive([changedRow(), row({ attempt: 2, push: { result: "ok", files: 1, bytes: 1, storageClass: null, seconds: 1, keptForReview: false, removeLocal: false } })], null, true);
+    expect(Object.keys(later)).not.toContain("existsDifferent");
+    expect(Object.keys(later)).not.toContain("differentFiles");
+  });
+  const f = { runId: "grp/a", live: false, run: run(), key: K1, name: "N", state: null, marker: null, driverAlive: false, rows: [changedRow()], timing: null, holeFiles: [], qc: null, hasLog: false, merge: null, final: null, now: Date.parse(T2), redact: (t: string) => t, resumable: true, rerunStages: ["osmfill"], folderExists: true, uploadOn: true };
+  it("reaches the course response through buildCourseDetail, and gets no retry note beside Run again", () => {
+    const d = buildCourseDetail({ ...f, archive: deriveArchive(f.rows, null, true) });
+    expect(d.archive?.existsDifferent).toBe(true);
+    expect(d.archive?.different).toBe(3);
+    expect(d.archive?.differentFiles).toEqual(["_manifest.json", "qc.json", "timing.json"]);
+    expect(JSON.stringify(d)).not.toContain(SHA);
+    expect(d.rerun).toEqual({ stages: ["osmfill"] });
+  });
+  it("texts: plural, singular, list with more, no count", () => {
+    const t = existsDifferentText(deriveArchive([changedRow()], null, true), K1)!;
+    expect(t.intro).toBe("3 files are already in the archive and are not the same. Nothing was replaced.");
+    expect(t.names).toEqual(["_manifest.json", "qc.json", "timing.json"]);
+    expect(t.more).toBeNull();
+    expect(t.instruction).toBe("Delete these files in the archive, then resume. The resume retries only the upload while the course's files and your decisions are unchanged.");
+    expect(t.where).toBe(`They are in the archive folder named ${K1}.`);
+    expect(existsDifferentText({ existsDifferent: true, different: 1, differentFiles: ["a.json"] }, K1)!.intro).toBe("1 file is already in the archive and is not the same. Nothing was replaced.");
+    expect(existsDifferentText({ existsDifferent: true, different: 25, differentFiles: ["a", "b"] }, K1)!.more).toBe("and 23 more");
+    expect(existsDifferentText({ existsDifferent: true }, K1)!.intro).toMatch(/^Some files are already/);
+    expect(existsDifferentText({ existsDifferent: true }, K1)!.more).toBeNull();
+    expect(existsDifferentText({}, K1)).toBeNull();
+    expect(existsDifferentText(undefined, K1)).toBeNull();
+  });
+  it("keeps names holding the row's own key even when it has a long digit run; other long runs still drop", () => {
+    const key = "11111111-2222-4333-8444-555555555555".replace("1111", "1234567890"); // 10+ digit run inside the key
+    expect(/\d{10}/.test(key)).toBe(true);
+    const names = [`cache/${key}.json`, `dem/${key}.tif`, "x12345678901.json", `${key}-9999999999.json`];
+    expect(parsePush(push({ differentFiles: names }), key)!.differentFiles).toEqual([`cache/${key}.json`, `dem/${key}.tif`]);
+    expect(parsePush(push({ differentFiles: names }))!.differentFiles).toEqual([]);
+  });
+  it("the box ends when a later attempt row has no push", () => {
+    const later = row({ attempt: 2, status: "failed", failureClass: "stage-failed" });
+    expect(deriveArchive([changedRow(), later], null, true).existsDifferent).toBeUndefined();
+    expect(deriveArchive([changedRow()], null, true).existsDifferent).toBe(true);
   });
 });

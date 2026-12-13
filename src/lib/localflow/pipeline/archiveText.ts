@@ -75,6 +75,31 @@ export function uploadNotes(a: Pick<CourseArchive, "alreadyThere" | "uploadOnly"
   ];
 }
 
+export interface ExistsDifferentText {
+  intro: string;
+  names: string[];
+  more: string | null;
+  instruction: string;
+  where: string;
+}
+
+/** The course page's words for an upload that sent nothing because the archive holds different files; null for any other outcome.
+ *  `key` is the course key (the page shows it under the course name); it also names the course's folder in the archive. */
+export function existsDifferentText(a: Pick<CourseArchive, "existsDifferent" | "different" | "differentFiles"> | undefined | null, key: string): ExistsDifferentText | null {
+  if (a?.existsDifferent !== true) return null;
+  const n = a.different;
+  const names = a.differentFiles ?? [];
+  const intro = n === undefined
+    ? "Some files are already in the archive and are not the same. Nothing was replaced."
+    : `${n} ${n === 1 ? "file is" : "files are"} already in the archive and ${n === 1 ? "is" : "are"} not the same. Nothing was replaced.`;
+  const extra = n !== undefined && n > names.length ? n - names.length : 0;
+  return {
+    intro, names, more: extra > 0 && names.length > 0 ? `and ${extra} more` : null,
+    instruction: "Delete these files in the archive, then resume. The resume retries only the upload while the course's files and your decisions are unchanged.",
+    where: `They are in the archive folder named ${key}.`,
+  };
+}
+
 /** The resume confirm's line for a run with upload on and a failed upload: no count, because the driver decides per course. */
 export const RESUME_RETRY_LINE = "Courses whose upload failed are uploaded again. Their steps are not run again unless their files changed.";
 

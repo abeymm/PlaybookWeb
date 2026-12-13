@@ -7,7 +7,7 @@ import type { FinalCleanup } from "./types";
 // Nothing here carries a vendor id, a bucket name, the archive path, a hash or the receipt's file list.
 
 export type PushResult =
-  | "ok" | "dry-run" | "upload-failed" | "verify-failed" | "refused" | "marker-failed" | "receipt-failed" | "skipped-no-verdict" | "folder-changed";
+  | "ok" | "dry-run" | "upload-failed" | "verify-failed" | "refused" | "marker-failed" | "receipt-failed" | "skipped-no-verdict" | "folder-changed" | "exists-different";
 
 /** The ledger row's `push` object, bounded. The driver's `error` text is never read. */
 export interface PushRecord {
@@ -21,6 +21,9 @@ export interface PushRecord {
   removeLocal: boolean;
   /** Course files not sent because the archive already had them with the same bytes (absent when the driver did not say). */
   alreadyThere?: number;
+  /** Exists-different only: how many archive files differ, and up to 20 of their names (relative to the course folder). */
+  different?: number;
+  differentFiles?: string[];
 }
 
 export interface SummarySources {
@@ -73,6 +76,11 @@ export interface CourseArchive {
   uploadOnly?: true;
   /** True when the newest row that has a push says the course's files changed during an upload retry. Present only then. */
   folderChanged?: true;
+  /** True when the newest row that has a push says the archive already holds different files (nothing was sent). Present only then. */
+  existsDifferent?: true;
+  /** From that push: the true count of different files and up to 20 names, each as the parser kept it. Present only when given. */
+  different?: number;
+  differentFiles?: string[];
 }
 
 /** The part of CourseArchive the board shows, plus the hole count (from the saved summary, for a course whose timing file is gone). */

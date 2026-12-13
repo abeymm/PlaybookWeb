@@ -1,7 +1,7 @@
 // ArchivePanel — what the course page says about the upload: the panel for a course whose local files were removed (with the facts the
 // driver saved, which survive), and the lines for a course that still has its files (its upload facts and the upload notes).
 
-import { removedPanelText, sourceLines, uploadFacts, uploadNotes } from "@/lib/localflow/pipeline/archiveText";
+import { existsDifferentText, removedPanelText, sourceLines, uploadFacts, uploadNotes } from "@/lib/localflow/pipeline/archiveText";
 import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
 import FinalTable from "./FinalTable";
 import QcSection from "./QcSection";
@@ -16,11 +16,25 @@ export function UploadLine({ detail }: { detail: CourseDetailResponse }) {
   const facts = uploadFacts(a);
   const state = a.upload === "changed" ? "Changed since upload" : a.keptForReview ? "Uploaded · kept for review" : "Uploaded";
   const notes = uploadNotes(a);
-  if (!uploaded && notes.length === 0) return null;
+  const different = existsDifferentText(a, detail.key);
+  if (!uploaded && notes.length === 0 && different === null) return null;
   return (
     <>
       {uploaded && <p className="text-xs text-muted-foreground">{state}{facts === "" ? "" : ` · ${facts}`}</p>}
       {notes.map((n) => <p key={n} className="text-xs text-muted-foreground">{n}</p>)}
+      {different && (
+        <section className="flex min-w-0 flex-col gap-1 rounded border border-border bg-card p-3 text-sm" aria-label="Files already in the archive">
+          <p>{different.intro}</p>
+          {different.names.length > 0 && (
+            <ul className="flex flex-col gap-0.5 text-xs">
+              {different.names.map((n) => <li key={n} className="break-all">{n}</li>)}
+              {different.more && <li>{different.more}</li>}
+            </ul>
+          )}
+          <p>{different.instruction}</p>
+          <p className="break-all text-xs text-muted-foreground">{different.where}</p>
+        </section>
+      )}
     </>
   );
 }

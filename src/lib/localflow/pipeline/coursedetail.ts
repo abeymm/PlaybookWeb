@@ -190,13 +190,15 @@ const pickArchive = (a: CourseArchive): CourseArchive => ({
   files: a.files, bytes: a.bytes, storageClass: a.storageClass, pushedAt: a.pushedAt,
   ...(a.alreadyThere === undefined ? {} : { alreadyThere: a.alreadyThere }), ...(a.uploadOnly === true ? { uploadOnly: true as const } : {}),
   ...(a.folderChanged === true ? { folderChanged: true as const } : {}),
+  ...(a.existsDifferent === true ? { existsDifferent: true as const } : {}),
+  ...(a.different === undefined ? {} : { different: a.different }), ...(a.differentFiles === undefined ? {} : { differentFiles: a.differentFiles }),
 });
 
 /** The run again offer; with the local folder gone (a course with a result) it is empty and carries the reason. */
 function rerunFor(f: CourseFacts, lane: CourseDetailResponse["lane"], newest: AttemptRow | undefined): CourseDetailResponse["rerun"] {
   const last = f.rows.filter((r) => r.key === f.key).pop(); // the raw newest row: AttemptRow's failure class is redacted
   const uploadFailure = last !== undefined && isPushFailed(last.status, last.failureClass);
-  const retryNote = uploadFailure && last.failureClass === "push-failed" && last.push?.result !== "folder-changed" && f.uploadOn === true; // the driver runs a refused or changed-folder upload normally
+  const retryNote = uploadFailure && last.failureClass === "push-failed" && last.push?.result !== "folder-changed" && last.push?.result !== "exists-different" && f.uploadOn === true; // the driver runs a refused or changed-folder upload normally; an exists-different one has its own instruction
   const reason = f.archive ? rerunBlockReason(f.archive.local) : null;
   if (reason !== null) return { stages: [], reason };
   // A course that has a result but no folder on this Mac cannot be run again, whatever the run allows.

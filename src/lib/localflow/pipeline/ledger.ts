@@ -57,7 +57,7 @@ function parseLine(line: string): { row: LedgerRow; vendorId: string | null } | 
   if (rerunFrom !== null) row.rerunFrom = rerunFrom;
   const summary = parseSummary(o.summary);
   if (summary !== null) row.summary = summary;
-  const push = parsePush(o.push);
+  const push = parsePush(o.push, key);
   if (push !== null) row.push = push;
   if (o.uploadOnly === true) row.uploadOnly = true;
   return { row, vendorId: str(o.golfapiId) };
