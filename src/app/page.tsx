@@ -39,7 +39,7 @@ const homeFaqs = [
   {
     question: "Is Golf Playbook free?",
     answer:
-      "Yes. Golf Playbook is free to download from the App Store and the core features are free to use. Optional printed strategy guides are paid.",
+      "Yes. Golf Playbook is free to download from the App Store and the core features are free to use.",
   },
   {
     question: "Which courses does Golf Playbook cover?",
@@ -394,92 +394,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* What we make — free app + premium book */}
-      <section className="px-6 py-20 md:py-24">
-        <div className="mx-auto max-w-5xl">
-          <BlurFade delay={0.1}>
-            <div className="text-center">
-              <Badge className="mb-4 bg-primary px-4 py-1.5 text-sm text-primary-foreground">
-                What we make
-              </Badge>
-              <h2 className="text-3xl font-bold tracking-tight md:text-4xl">
-                A free app. A premium book.
-              </h2>
-              <p className="mx-auto mt-4 max-w-2xl text-lg text-muted-foreground">
-                One to play with. One to keep.
-              </p>
-            </div>
-          </BlurFade>
-
-          <BlurFade delay={0.2}>
-            <div className="mt-12 grid gap-6 md:grid-cols-2">
-              {/* App */}
-              <Card className="border-border/50">
-                <CardContent className="flex h-full flex-col p-8">
-                  <h3 className="text-2xl font-bold">The free app</h3>
-                  <p className="mt-3 text-muted-foreground">
-                    Strategy, GPS, color-coded risk zones, and an AI caddie — free forever, and it works offline.
-                  </p>
-                  <ul className="mt-6 space-y-2 text-sm">
-                    {["Risk zones on every hole", "AI Caddie", "Unlimited playbooks", "Works offline"].map((b) => (
-                      <li key={b} className="flex items-center gap-2">
-                        <CheckIcon className="h-4 w-4 text-primary" />
-                        {b}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-8 pt-2">
-                    <ShimmerButton className="h-11 px-6" background="#FFBF00" onClick={handleAppStoreClick}>
-                      <span className="flex items-center gap-2 text-sm font-semibold text-[#000000]">
-                        Download free
-                        <ArrowRightIcon className="h-4 w-4" />
-                      </span>
-                    </ShimmerButton>
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Book — forest green, nods to the collateral */}
-              <Card className="border-transparent" style={{ backgroundColor: "#08401B", color: "#F5F1E6" }}>
-                <CardContent className="flex h-full flex-col p-8">
-                  <h3 className="font-display text-2xl font-bold" style={{ color: "#F5F1E6" }}>
-                    The premium book
-                  </h3>
-                  <p className="mt-3" style={{ color: "#D7DDCB" }}>
-                    A branded yardage book — hole-by-hole strategy in your course&apos;s colors and art. The keepsake your golfers actually keep.
-                  </p>
-                  <ul className="mt-6 space-y-2 text-sm">
-                    {["Your course, your branding", "Choose the hole art", "Sold in your pro shop", "Companion to the app"].map((b) => (
-                      <li key={b} className="flex items-center gap-2">
-                        <CheckIcon className="h-4 w-4" style={{ color: "#FFBF00" }} />
-                        {b}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-8 flex flex-wrap gap-4 pt-2">
-                    <Link
-                      href="/for-courses"
-                      className="inline-flex h-11 items-center gap-2 rounded-lg px-6 text-sm font-semibold"
-                      style={{ backgroundColor: "#FFBF00", color: "#000" }}
-                    >
-                      For your course
-                      <ArrowRightIcon className="h-4 w-4" />
-                    </Link>
-                    <Link
-                      href="/for-tournaments"
-                      className="inline-flex h-11 items-center rounded-lg border px-6 text-sm font-medium"
-                      style={{ borderColor: "rgba(245,197,24,0.5)", color: "#F5F1E6" }}
-                    >
-                      For tournaments
-                    </Link>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          </BlurFade>
-        </div>
-      </section>
-
       {/* CTA Section */}
       <section id="download" className="px-6 py-20 md:py-24">
         <div className="mx-auto max-w-4xl">
@@ -522,33 +436,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* For Business Section */}
-      <section className="border-t border-border/40 bg-muted/30 px-6 py-12">
-        <div className="mx-auto max-w-4xl">
-          <BlurFade delay={0.1}>
-            <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
-              <div>
-                <p className="text-sm font-medium">For Business</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Partner with Golf Playbook for your course, tournament, or golf technology.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-4">
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/for-courses">For Courses</Link>
-                </Button>
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/for-tournaments">For Tournaments</Link>
-                </Button>
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/partners">For Partners</Link>
-                </Button>
-              </div>
-            </div>
-          </BlurFade>
-        </div>
-      </section>
-
       {/* Footer */}
       <footer className="border-t border-border/40 px-6 py-12">
         <div className="mx-auto max-w-6xl">
@@ -564,21 +451,6 @@ export default function Home() {
               <span className="text-lg font-bold tracking-tight">Golf Playbook</span>
             </div>
             <div className="flex items-center gap-6 text-sm text-muted-foreground">
-              <Link href="/book" className="transition-colors hover:text-foreground">
-                Course books
-              </Link>
-              <Link href="/print" className="transition-colors hover:text-foreground">
-                Print
-              </Link>
-              <Link href="/for-courses" className="transition-colors hover:text-foreground">
-                Courses
-              </Link>
-              <Link href="/for-tournaments" className="transition-colors hover:text-foreground">
-                Tournaments
-              </Link>
-              <Link href="/partners" className="transition-colors hover:text-foreground">
-                Partners
-              </Link>
               <Link href="/privacy" className="transition-colors hover:text-foreground">
                 Privacy
               </Link>
