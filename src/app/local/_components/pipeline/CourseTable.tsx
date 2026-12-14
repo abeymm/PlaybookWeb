@@ -12,6 +12,7 @@ import {
   COURSE_FILTERS, courseFilterCounts, courseNotes, effectiveCourseFilter, filterCourses, statusLabel, visibleFilters, type CourseFilter,
 } from "@/lib/localflow/pipeline/courseRowText";
 import type { CourseRow, CourseStatus } from "@/lib/localflow/pipeline/types";
+import { reviewCoursePage } from "@/lib/localflow/review/urls";
 import { STATUS_CLASS } from "./CompletedLane";
 import LogTail from "./LogTail";
 
@@ -26,7 +27,7 @@ const CHIP_CLASS: Record<CourseStatus, string> = {
   notInThisStart: STATUS_CLASS.stopped,
 };
 
-function CourseLine({ row, runId, linkable, resumable }: { row: CourseRow; runId: string; linkable: boolean; resumable: boolean }) {
+function CourseLine({ row, runId, resumable }: { row: CourseRow; runId: string; resumable: boolean }) {
   const [showLog, setShowLog] = useState(false);
   const label = row.name ?? shortKey(row.key);
   const finished = row.status !== "running" && row.status !== "pending" && row.status !== "notInThisStart";
@@ -38,8 +39,8 @@ function CourseLine({ row, runId, linkable, resumable }: { row: CourseRow; runId
           <div className="flex items-center gap-2">
             {row.position !== null && <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{row.position}</span>}
             <Link href={courseHref(runId, row.key)} className="min-w-0 flex-1 truncate underline" title={row.key}>{label}</Link>
-            {linkable && row.status === "done" && !folderGone(row.archive) && (
-              <Link href={`/local/review/${encodeURIComponent(row.key)}`} className="shrink-0 text-xs text-muted-foreground underline" title="Open in review">review</Link>
+            {row.status === "done" && !folderGone(row.archive) && (
+              <Link href={reviewCoursePage(row.key, runId)} className="shrink-0 text-xs text-muted-foreground underline" title="Open in review">review</Link>
             )}
           </div>
         </td>
@@ -69,7 +70,7 @@ function CourseLine({ row, runId, linkable, resumable }: { row: CourseRow; runId
   );
 }
 
-export default function CourseTable({ rows, runId, linkable, resumable }: { rows: CourseRow[]; runId: string; linkable: boolean; resumable: boolean }) {
+export default function CourseTable({ rows, runId, resumable }: { rows: CourseRow[]; runId: string; resumable: boolean }) {
   const [chosen, setFilter] = useState<CourseFilter>("all");
   const counts = courseFilterCounts(rows);
   const filter = effectiveCourseFilter(chosen, counts);
@@ -110,7 +111,7 @@ export default function CourseTable({ rows, runId, linkable, resumable }: { rows
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
-              {shown.map((r) => <CourseLine key={r.key} row={r} runId={runId} linkable={linkable} resumable={resumable} />)}
+              {shown.map((r) => <CourseLine key={r.key} row={r} runId={runId} resumable={resumable} />)}
             </tbody>
           </table>
         </div>

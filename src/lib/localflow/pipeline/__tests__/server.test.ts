@@ -172,17 +172,6 @@ describe("loadBoard", () => {
     if (!r.ok) throw new Error(r.error);
     expect(r.board.run.worklistChanged).toBe(true);
   });
-  it("reviewLinkable only for the folder named by LOCAL_REVIEW_RUN_ROOT", () => {
-    makeRun(root, "a", { run: runFileJson() });
-    makeRun(root, "b", { run: runFileJson() });
-    const get = (id: string): boolean => {
-      const r = loadBoard(root, id, opts({ env: { LOCAL_REVIEW_RUN_ROOT: path.join(root, "a") } }));
-      if (!r.ok) throw new Error(r.error);
-      return r.board.run.reviewLinkable;
-    };
-    expect(get("a")).toBe(true);
-    expect(get("b")).toBe(false);
-  });
   it("no vendor id in the result", () => {
     makeRun(root, "a", {
       run: runFileJson({ toRun: [K1, K2] }), ledger: [ledgerRow(K3, { golfapiId: V3 })], markers: { [K1]: marker(K1) },

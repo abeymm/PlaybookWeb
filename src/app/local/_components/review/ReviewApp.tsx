@@ -18,6 +18,7 @@ import { buildOutlinesFC, candidateColor, itemBbox, vendorPointList } from "@/li
 import { aerialViews, badgeLabel, cycleView } from "@/lib/localflow/review/aerialYears";
 import { isDecidable, isDecisionUsable } from "@/lib/localflow/review/parse";
 import { sortItems } from "@/lib/localflow/review/queue";
+import { courseLoadMessage, reviewApiCourse, reviewApiQueue, reviewCoursePage, reviewQueuePage, reviewRunLabel } from "@/lib/localflow/review/urls";
 import { groupFindingsByTier } from "@/lib/localflow/review/qc";
 import { applyDecision, decisionFor, makeDecision, nextOpenIndex, openItems, withApproval, type DecisionOpts } from "@/lib/localflow/review/reducer";
 import type { CoursePayload, Decision, DecisionAction, OverrideDoc, QueueRow, ReviewItem } from "@/lib/localflow/review/types";
@@ -35,9 +36,9 @@ function Key({ children }: { children: React.ReactNode }) {
   return <kbd className="rounded border border-border bg-muted px-1 font-mono text-[11px]">{children}</kbd>;
 }
 
-export default function ReviewApp({ courseKey }: { courseKey: string }) {
+export default function ReviewApp({ courseKey, run }: { courseKey: string; run?: string }) {
   const router = useRouter();
-  const base = `/local/api/review/course/${encodeURIComponent(courseKey)}`;
+  const api = useCallback((sub = "") => reviewApiCourse(courseKey, run, sub), [courseKey, run]);
   const [data, setData] = useState<CoursePayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [doc, setDoc] = useState<OverrideDoc | null>(null);
@@ -59,10 +60,10 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   // -- load --
   useEffect(() => {
     let cancelled = false;
-    fetch(base)
+    fetch(api())
       .then(async (r) => {
         const j = await r.json();
-        if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+        if (!r.ok) throw new Error(courseLoadMessage(r.status, j.error));
         if (cancelled) return;
         const p = j as CoursePayload;
         setData(p);
@@ -76,7 +77,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
     return () => {
       cancelled = true;
     };
-  }, [base]);
+  }, [api]);
 
   const review = data?.review ?? null;
   const sorted = useMemo(() => (review ? sortItems(review.items) : []), [review]);
@@ -88,14 +89,14 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
   useEffect(() => {
     if (!review?.layers.osm) return;
     let cancelled = false;
-    fetch(`${base}/layer/osm`)
+    fetch(api("/layer/osm"))
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => !cancelled && j?.type === "FeatureCollection" && setOsmFC(j as GeoJSON.FeatureCollection))
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [base, review]);
+  }, [api, review]);
 
   // -- persistence: optimistic, ONE decision (or the approval flag) per PUT, writes serialised, rev-checked.
   // A 409 (file changed elsewhere, or unreadable) reloads the page so nothing is silently overwritten.
@@ -105,9 +106,9 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
       setDoc(optimistic);
       const mine = ++seq.current;
       setSave({ state: "saving", error: null });
-      const run = chain.current.then(async () => {
+      const job = chain.current.then(async () => {
         try {
-          const r = await fetch(`${base}/overrides`, {
+          const r = await fetch(api("/overrides"), {
             method: "PUT", headers: { "content-type": "application/json" },
             body: JSON.stringify({ rev: revRef.current, ...patch }),
           });
@@ -129,10 +130,10 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
           return false;
         }
       });
-      chain.current = run;
-      return run;
+      chain.current = job;
+      return job;
     },
-    [base],
+    [api],
   );
 
   const decide = useCallback(
@@ -171,13 +172,13 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
     const ok = await persist({ courseApproved: true }, r.doc);
     if (!ok) return;
     try {
-      const q = await fetch("/local/api/review/queue").then((x) => x.json());
+      const q = await fetch(reviewApiQueue(run)).then((x) => x.json());
       const nxt = (q.rows as QueueRow[]).find((x) => !x.error && x.key !== courseKey && x.needsReview && !x.approved);
-      router.push(nxt ? `/local/review/${encodeURIComponent(nxt.key)}` : "/local/review");
+      router.push(nxt ? reviewCoursePage(nxt.key, run) : reviewQueuePage(run));
     } catch {
-      router.push("/local/review");
+      router.push(reviewQueuePage(run));
     }
-  }, [doc, review, persist, router, courseKey]);
+  }, [doc, review, persist, router, courseKey, run]);
 
   // -- keyboard --
   useEffect(() => {
@@ -253,12 +254,12 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
     const L = review?.layers;
     return {
       // Only the year in view is requested (the image source is swapped in place); the browser cache keeps visited years.
-      aerial: view ? { url: `${base}/layer/${view.layerName}`, corners: view.layer.corners, visible: showAerial } : null,
-      hillshade: L?.hillshade ? { url: `${base}/layer/hillshade`, corners: L.hillshade.corners, visible: showHill, opacity: 0.6 } : null,
+      aerial: view ? { url: api(`/layer/${view.layerName}`), corners: view.layer.corners, visible: showAerial } : null,
+      hillshade: L?.hillshade ? { url: api("/layer/hillshade"), corners: L.hillshade.corners, visible: showHill, opacity: 0.6 } : null,
     };
-  }, [review, base, showAerial, showHill, view]);
+  }, [review, api, showAerial, showHill, view]);
 
-  if (loadError) return <div className="p-6"><div className="rounded border border-red-400 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">{loadError}</div><Link className="mt-3 inline-block text-sm underline" href="/local/review">Back to the queue</Link></div>;
+  if (loadError) return <div className="p-6"><div className="rounded border border-red-400 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">{loadError}</div><Link className="mt-3 inline-block text-sm underline" href={reviewQueuePage(run)}>Back to the queue</Link></div>;
   if (data?.overridesError) {
     return (
       <div className="p-6">
@@ -267,7 +268,7 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
           <div className="mt-1">{data.overridesError}</div>
           <div className="mt-1">Nothing was overwritten. Fix or move <code>overrides/{courseKey}.json</code>, then reload.</div>
         </div>
-        <Link className="mt-3 inline-block text-sm underline" href="/local/review">Back to the queue</Link>
+        <Link className="mt-3 inline-block text-sm underline" href={reviewQueuePage(run)}>Back to the queue</Link>
       </div>
     );
   }
@@ -334,11 +335,12 @@ export default function ReviewApp({ courseKey }: { courseKey: string }) {
       <aside className="flex w-96 shrink-0 flex-col gap-3 overflow-auto border-l border-border bg-card p-3 text-sm">
         <div>
           <div className="flex items-center gap-2">
-            <Link href="/local/review" className="text-xs text-muted-foreground underline">Queue</Link>
+            <Link href={reviewQueuePage(run)} className="text-xs text-muted-foreground underline">Queue</Link>
             <span className="ml-auto text-xs text-muted-foreground">
               {save.state === "saving" ? "saving…" : save.state === "saved" ? "saved" : save.state === "error" ? "NOT SAVED" : ""}
             </span>
           </div>
+          <div className="mt-1 text-xs text-muted-foreground">{reviewRunLabel(run)}</div>
           <div className="mt-1 text-base font-semibold">{review.courseName} <span className="font-normal text-muted-foreground">{review.state}</span></div>
           <div className="text-xs text-muted-foreground">
             verdict {review.verdict} · {decided}/{review.items.length} decided · {openCount} open{heldCount > 0 && <> · {heldCount} held</>}

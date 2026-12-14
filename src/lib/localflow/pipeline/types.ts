@@ -150,8 +150,6 @@ export interface BoardRun {
   stagesArg: string | null;
   /** The work list file changed since the run started (hash differs), or cannot be read. */
   worklistChanged: boolean;
-  /** This run folder is the one the review pages read (LOCAL_REVIEW_RUN_ROOT), so course links are safe. */
-  reviewLinkable: boolean;
 }
 
 /** What a run is doing now, worked out on the server from files only (the page never decides).
@@ -519,7 +517,7 @@ export interface CourseQc {
 /** Everything the course drill-down page shows, for a course in any state. Picked fields only; no vendor id. */
 export interface CourseDetailResponse {
   /** `resumable` is RunControl.resumable of the run: the header reads "Paused" or "Stopped" for a cut-off course. */
-  run: { id: RunId; live: boolean; hasRunFile: boolean; resumable: boolean; reviewLinkable: boolean };
+  run: { id: RunId; live: boolean; hasRunFile: boolean; resumable: boolean };
   key: string;
   name: string | null;
   state: string | null;

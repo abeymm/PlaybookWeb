@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { loadCourse } from "@/lib/localflow/review/server";
 import { gate, type KeyParams } from "../../../_shared";
-import { reviewRootOr503 } from "../../_root";
+import { reviewRootOrError } from "../../_root";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request, ctx: KeyParams) {
   const blocked = gate(req);
   if (blocked) return blocked;
-  const r = reviewRootOr503();
+  const r = reviewRootOrError(req);
   if ("response" in r) return r.response;
   const { key } = await ctx.params;
   const out = loadCourse(r.root, key);

@@ -10,7 +10,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isValidCourseKey } from "@/lib/localflow/config";
-import { getReviewRoot } from "@/lib/localflow/review/paths";
 import { archiveOf, boardArchives, resetArchiveCache } from "./archiveServer";
 import { lstatOrNull } from "./lstatOrNull";
 import { attemptStartOf, buildCourseDetail, pickQc, writtenBeforeAttempt } from "./coursedetail";
@@ -22,7 +21,7 @@ import { resetSummaryNames, shownName, summaryNamesFor } from "./summaryNames";
 import { parseHoleFile } from "./holefile";
 import { parseFinalFile } from "./finalfile";
 import { parseMergedFile } from "./mergedfile";
-import { courseNosamPath, finalCoursePath, holeFilePath, holesDir, isValidHoleNumber, isValidRunId, ledgerPath, logPath, markerPath, qcFilePath, courseDir, runDir, runFilePath, runningDir, timingPath } from "./paths";
+import { courseNosamPath, finalCoursePath, holeFilePath, holesDir, isValidHoleNumber, isValidRunId, ledgerPath, logPath, markerPath, qcFilePath, courseDir, runFilePath, runningDir, timingPath } from "./paths";
 import { redactIds } from "./redact";
 import { parseMarker, parseRunFile, type Marker, type RunFile } from "./runfile";
 import { parseTiming, stageCells, timingVendorId, type Timing } from "./stages";
@@ -273,12 +272,11 @@ function makeFacts(root: string, id: string, run: RunFile | null, markers: Marke
   };
 }
 
-function boardRun(root: string, id: string, run: RunFile | null, live: boolean, wlChanged: boolean, c: Ctx): BoardRun {
-  const review = getReviewRoot(c.env);
+function boardRun(root: string, id: string, run: RunFile | null, live: boolean, wlChanged: boolean): BoardRun {
   return {
     id, hasRunFile: run !== null, startedAt: run?.startedAt ?? null, live, workers: run?.workers ?? null,
     gitCommit: run?.gitCommit ? run.gitCommit.slice(0, 7) : null, pass: run?.pass ?? null, stagesArg: run?.stagesArg ?? null,
-    worklistChanged: wlChanged, reviewLinkable: review.ok && review.root === runDir(root, id),
+    worklistChanged: wlChanged,
   };
 }
 
@@ -338,7 +336,7 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
   return {
     ok: true,
     board: {
-      run: boardRun(root, id, run, live, wl.changed, c),
+      run: boardRun(root, id, run, live, wl.changed),
       control: controlFor(root, id, run, live, b, opts ?? {}, c.env, c.now(), !live && earlierProcessAlive(markers, opts ?? {}), !live && lockHeldBy(root, id, c)),
       counts: b.counts, eta: b.eta, pending: b.pending?.map((x) => ({ ...x, lastPriorFailureClass: hide(x.lastPriorFailureClass) })) ?? null, current: b.current,
       completed: b.completed.map((x) => ({ ...x, failureClass: hide(x.failureClass) })), courses, archiveTotals, generatedAt: new Date(c.now()).toISOString(),
@@ -559,7 +557,7 @@ export function loadCourseDetail(root: string, id: string, key: string, opts?: S
     merge: merged === null ? null : { writtenAt: merged.writtenAt, stale: merged.stale, counts: merged.counts },
     final: final === null ? null : { writtenAt: final.writtenAt, stale: final.stale, counts: final.counts, unowned: final.unowned, cleanup: final.cleanup }, now: c.now(), redact: hideOwn,
     resumable: run !== null && blockerFor(root, id, run, opts ?? {}, c.env, c.now()) === null,
-    archive, summary, folderExists: archive.folderExists, reviewLinkable: ((r) => r.ok && r.root === runDir(root, id))(getReviewRoot(c.env)), uploadOn: run?.launch ? uploadOf(run.launch).on : false,
+    archive, summary, folderExists: archive.folderExists, uploadOn: run?.launch ? uploadOf(run.launch).on : false,
     rerunStages: run !== null && !live && rerunOffered(root, id, run, markers, opts, c) ? rerunStagesFor(run) : null,
   });
   return { ok: true, course };

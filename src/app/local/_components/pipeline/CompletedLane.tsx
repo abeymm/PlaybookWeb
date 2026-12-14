@@ -20,6 +20,7 @@ import {
   type CompletedFilter,
 } from "@/lib/localflow/pipeline/format";
 import type { CompletedItem } from "@/lib/localflow/pipeline/types";
+import { reviewCoursePage } from "@/lib/localflow/review/urls";
 import LogTail from "./LogTail";
 
 const FILTERS: { id: CompletedFilter; label: string }[] = [
@@ -47,15 +48,15 @@ export function completedClass(item: Pick<CompletedItem, "status" | "interrupted
     : STATUS_CLASS[completedBucket(item.status)];
 }
 
-function Row({ item, runId, linkable, resumable }: { item: CompletedItem; runId: string; linkable: boolean; resumable: boolean }) {
+function Row({ item, runId, resumable }: { item: CompletedItem; runId: string; resumable: boolean }) {
   const [showLog, setShowLog] = useState(false);
   const label = item.name ?? shortKey(item.key);
   return (
     <li className={cn("flex flex-col gap-1 px-2 py-1.5 text-sm", !item.thisStart && "opacity-60")} title={item.thisStart ? undefined : "from an earlier start"}>
       <div className="flex items-center gap-2">
         <Link href={courseHref(runId, item.key)} className="min-w-0 flex-1 truncate underline" title={item.key}>{label}</Link>
-        {linkable && item.status === "ok" && (
-          <Link href={`/local/review/${encodeURIComponent(item.key)}`} className="shrink-0 text-xs text-muted-foreground underline" title="Open in review">review</Link>
+        {item.status === "ok" && (
+          <Link href={reviewCoursePage(item.key, runId)} className="shrink-0 text-xs text-muted-foreground underline" title="Open in review">review</Link>
         )}
         <Chip className={completedClass(item, resumable)}>{completedLabel(item, resumable)}</Chip>
       </div>
@@ -78,7 +79,7 @@ function Row({ item, runId, linkable, resumable }: { item: CompletedItem; runId:
   );
 }
 
-export default function CompletedLane({ items, runId, linkable, resumable }: { items: CompletedItem[]; runId: string; linkable: boolean; resumable: boolean }) {
+export default function CompletedLane({ items, runId, resumable }: { items: CompletedItem[]; runId: string; resumable: boolean }) {
   const [chosen, setFilter] = useState<CompletedFilter>("all");
   const counts = completedCounts(items);
   const filter = effectiveFilter(chosen, counts);
@@ -106,7 +107,7 @@ export default function CompletedLane({ items, runId, linkable, resumable }: { i
       {shown.length === 0 && <p className="text-xs text-muted-foreground">Nothing here.</p>}
       <ul className="flex flex-col divide-y divide-border/60 rounded border border-border bg-card">
         {shown.map((i) => (
-          <Row key={`${i.key}-${i.attempt}`} item={i} runId={runId} linkable={linkable} resumable={resumable} />
+          <Row key={`${i.key}-${i.attempt}`} item={i} runId={runId} resumable={resumable} />
         ))}
       </ul>
       {more > 0 && <p className="text-xs text-muted-foreground">and {more} more</p>}

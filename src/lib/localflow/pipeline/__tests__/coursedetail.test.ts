@@ -82,7 +82,7 @@ describe("buildCourseDetail lanes", () => {
   it("current: marker wins, runningSince and attempt from the marker", () => {
     const d = buildCourseDetail(facts({ marker: marker({ attempt: 2 }), rows: [row({ attempt: 1, status: "failed" })] }));
     expect(d).toMatchObject({ lane: "current", stalled: false, attempt: 2, runningSince: T1, key: K1, name: "Some Golf Links", state: "NV" });
-    expect(d.run).toEqual({ id: "grp/a", live: true, hasRunFile: true, resumable: true, reviewLinkable: false });
+    expect(d.run).toEqual({ id: "grp/a", live: true, hasRunFile: true, resumable: true });
     expect(d.generatedAt).toBe(new Date(NOW).toISOString());
   });
   it("stalled: marker present and driver not alive", () => {
@@ -285,7 +285,7 @@ describe("interrupted attempts and resumable", () => {
     expect(rows[1]).toMatchObject({ status: "failed", failureClass: "interrupted" });
   });
   it("copies resumable into run", () => {
-    expect(buildCourseDetail(facts({ resumable: false })).run).toEqual({ id: "grp/a", live: true, hasRunFile: true, resumable: false, reviewLinkable: false });
+    expect(buildCourseDetail(facts({ resumable: false })).run).toEqual({ id: "grp/a", live: true, hasRunFile: true, resumable: false });
     expect(buildCourseDetail(facts()).run.resumable).toBe(true);
   });
 });

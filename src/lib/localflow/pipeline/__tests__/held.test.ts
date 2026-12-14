@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, it, expect } from "vitest";
 import { archiveTotals, deriveArchive, heldReady } from "../archive";
 import { archiveOf, boardArchives } from "../archiveServer";
-import { REVIEW_ELSEWHERE_LINE, archiveChips, heldHeading, heldLines } from "../archiveText";
+import { archiveChips, heldHeading, heldLines } from "../archiveText";
 import { buildCourseDetail, type CourseFacts } from "../coursedetail";
 import { unfinishedCount } from "../control";
 import { buildBoard, type BoardInput, type Facts } from "../lanes";
@@ -206,9 +206,6 @@ describe("words", () => {
       expect(base).not.toContain(LINE);
     }
   });
-  it("the review-elsewhere line", () => {
-    expect(REVIEW_ELSEWHERE_LINE).toBe("The review pages are set to another run folder, so this course cannot be opened for review from here.");
-  });
   it("heading is the chip text", () => {
     expect(heldHeading({ why: "needs-review", ready: false })).toBe("Upload held · waiting for your review");
   });
@@ -221,9 +218,5 @@ describe("course response", () => {
     expect(d.archive?.upload).toBe("held");
     expect(d.archive?.held).toEqual({ why: "needs-review", ready: true });
     expect(d.rerun).toEqual({ stages: ["qc"] });
-  });
-  it("carries the run's review link flag, false when not given", () => {
-    expect(buildCourseDetail({ ...f, reviewLinkable: true }).run.reviewLinkable).toBe(true);
-    expect(buildCourseDetail(f).run.reviewLinkable).toBe(false);
   });
 });

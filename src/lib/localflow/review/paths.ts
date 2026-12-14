@@ -1,4 +1,4 @@
-// paths.ts — pure path resolution for the review pack, always inside LOCAL_REVIEW_RUN_ROOT.
+// paths.ts — pure path resolution for the review pack, always inside the review root (LOCAL_REVIEW_RUN_ROOT, or a listed run folder given by ?run=).
 //
 //   <root>/runs/<key>/cache/<key>.json        course data      (read only)
 //   <root>/runs/<key>/qc.json                 verdict/findings (read only)

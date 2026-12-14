@@ -6,6 +6,8 @@ import { GET as courseGET } from "../review/course/[key]/route";
 import { GET as layerGET } from "../review/course/[key]/layer/[name]/route";
 import { PUT as overridesPUT } from "../review/course/[key]/overrides/route";
 import { copyFixture, K1 } from "@/lib/localflow/review/__tests__/helpers";
+import { makeRun, runFileJson, tempRoot } from "@/lib/localflow/pipeline/__tests__/helpers";
+import { resetPipelineCaches } from "@/lib/localflow/pipeline/server";
 
 const URL0 = "http://localhost:3000/local/api/review/x";
 const get = (host = "localhost:3000") => new Request(URL0, { headers: { host } });
@@ -73,5 +75,93 @@ describe("with a root", () => {
     expect((await res.json()).overrides.rev).toBe(1);
     expect(fs.existsSync(path.join(root, "overrides", `${K1}.json`))).toBe(true);
     expect((await overridesPUT(put(good), keyCtx(K1))).status).toBe(409);
+  });
+});
+
+describe("with ?run=<run id>", () => {
+  const RUN = "grp/r1";
+  const withRun = (id: string, method = "GET", body?: unknown) => {
+    const url = `${URL0}?run=${encodeURIComponent(id)}`;
+    return method === "PUT"
+      ? new Request(url, { method, headers: { host: "localhost:3000", "content-type": "application/json" }, body: JSON.stringify(body) })
+      : new Request(url, { headers: { host: "localhost:3000" } });
+  };
+  const files = (dir: string): string[] => fs.existsSync(dir) ? (fs.readdirSync(dir, { recursive: true }) as string[]).sort() : [];
+  const good = (note: string) => ({ rev: 0, decision: { itemId: "h03-flag-TEE_OFF_HOLE", hole: 3, action: "accept", candidateId: null, geometry: null, note, at: "2026-11-20T10:00:00.000Z" } });
+  let runs: string;
+  let runFolder: string;
+  beforeEach(() => {
+    vi.stubEnv("NODE_ENV", "development");
+    resetPipelineCaches();
+    runs = tempRoot();
+    runFolder = makeRun(runs, RUN, { run: runFileJson() });
+    fs.cpSync(copyFixture(), runFolder, { recursive: true });
+    vi.stubEnv("LOCAL_PIPELINE_RUNS_ROOT", runs);
+    vi.stubEnv("LOCAL_REVIEW_RUN_ROOT", "");
+  });
+
+  it("queue, course and layer GET read the run, with the review root unset", async () => {
+    expect((await (await queueGET(withRun(RUN))).json()).rows).toHaveLength(2);
+    const c = await courseGET(withRun(RUN), keyCtx(K1));
+    expect(c.status).toBe(200);
+    expect((await c.json()).review.courseKey).toBe(K1);
+    expect((await layerGET(withRun(RUN), layerCtx(K1, "aerial"))).status).toBe(200);
+  });
+  it("a bad id is 400 on all four handlers", async () => {
+    for (const id of ["", "../x", "a/b/c"]) {
+      expect((await queueGET(withRun(id))).status).toBe(400);
+      expect((await courseGET(withRun(id), keyCtx(K1))).status).toBe(400);
+      expect((await layerGET(withRun(id), layerCtx(K1, "aerial"))).status).toBe(400);
+      expect((await overridesPUT(withRun(id, "PUT", good("x")), keyCtx(K1))).status).toBe(400);
+    }
+  });
+  it("an unlisted id is 404 on all four handlers", async () => {
+    expect((await queueGET(withRun("nope"))).status).toBe(404);
+    expect((await courseGET(withRun("nope"), keyCtx(K1))).status).toBe(404);
+    expect((await layerGET(withRun("nope"), layerCtx(K1, "aerial"))).status).toBe(404);
+    expect((await overridesPUT(withRun("nope", "PUT", good("x")), keyCtx(K1))).status).toBe(404);
+  });
+  it("503 when the runs root is unset, even with a valid review root (old code answered 200)", async () => {
+    vi.stubEnv("LOCAL_REVIEW_RUN_ROOT", copyFixture());
+    vi.stubEnv("LOCAL_PIPELINE_RUNS_ROOT", "");
+    expect((await queueGET(withRun(RUN))).status).toBe(503);
+    expect((await queueGET(withRun("../x"))).status).toBe(503);
+  });
+  it("a run folder swapped for a symlink inside the 5 s list cache is 404, and nothing is written through the link", async () => {
+    expect((await queueGET(withRun(RUN))).status).toBe(200); // fills the list cache
+    const target = makeRun(tempRoot(), "t", { run: runFileJson() });
+    fs.cpSync(copyFixture(), target, { recursive: true });
+    fs.renameSync(runFolder, path.join(tempRoot(), "moved"));
+    fs.symlinkSync(target, runFolder);
+    const before = files(target);
+    expect((await queueGET(withRun(RUN))).status).toBe(404);
+    expect((await overridesPUT(withRun(RUN, "PUT", good("x")), keyCtx(K1))).status).toBe(404);
+    expect(files(target)).toEqual(before);
+    expect(fs.existsSync(path.join(target, "overrides"))).toBe(false);
+  });
+
+  it("PUT and GET with ?run=R touch only R; PUT without run touches only the env folder E", async () => {
+    const env = copyFixture();
+    vi.stubEnv("LOCAL_REVIEW_RUN_ROOT", env);
+    const envBefore = files(env);
+
+    const res = await overridesPUT(withRun(RUN, "PUT", good("in run")), keyCtx(K1));
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(path.join(runFolder, "overrides", `${K1}.json`))).toBe(true);
+    expect(files(env)).toEqual(envBefore);
+    expect(fs.existsSync(path.join(env, "overrides"))).toBe(false);
+
+    const fromRun = await (await courseGET(withRun(RUN), keyCtx(K1))).json();
+    expect(fromRun.overrides.rev).toBe(1);
+    expect(JSON.stringify(fromRun.overrides)).toContain("in run");
+    const fromEnv = await (await courseGET(get(), keyCtx(K1))).json();
+    expect(fromEnv.overrides?.rev ?? 0).toBe(0);
+
+    const runFileBefore = fs.readFileSync(path.join(runFolder, "overrides", `${K1}.json`), "utf8");
+    const runFilesBefore = files(runFolder);
+    expect((await overridesPUT(put(good("in env")), keyCtx(K1))).status).toBe(200);
+    expect(fs.existsSync(path.join(env, "overrides", `${K1}.json`))).toBe(true);
+    expect(fs.readFileSync(path.join(runFolder, "overrides", `${K1}.json`), "utf8")).toBe(runFileBefore);
+    expect(files(runFolder)).toEqual(runFilesBefore);
   });
 });

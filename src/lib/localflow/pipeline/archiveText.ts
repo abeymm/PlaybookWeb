@@ -29,8 +29,6 @@ export const heldHeading = (h: HeldState): string =>
 
 const HELD_END = "This attempt sent nothing to the archive.";
 const HELD_EARLIER = "An earlier upload of this course is in the archive. It is not replaced.";
-/** Shown instead of the review link when the review pages read another run folder. */
-export const REVIEW_ELSEWHERE_LINE = "The review pages are set to another run folder, so this course cannot be opened for review from here.";
 
 /** The course page lines of a held course; empty for any other course. */
 export function heldLines(a: Pick<CourseArchive, "held"> | undefined | null): string[] {

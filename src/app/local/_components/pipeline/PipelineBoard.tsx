@@ -31,7 +31,7 @@ function ErrorBlock({ error }: { error: PollError }) {
 function Lanes({ board }: { board: BoardResponse }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <CourseTable key={board.run.id} rows={board.courses} runId={board.run.id} linkable={board.run.reviewLinkable} resumable={board.control.resumable} />
+      <CourseTable key={board.run.id} rows={board.courses} runId={board.run.id} resumable={board.control.resumable} />
       <CurrentLane cards={board.current} runId={board.run.id} pollStamp={board.generatedAt} />
     </div>
   );

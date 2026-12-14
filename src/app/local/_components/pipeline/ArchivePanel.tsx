@@ -2,8 +2,9 @@
 // driver saved, which survive), and the lines for a course that still has its files (its upload facts and the upload notes).
 
 import Link from "next/link";
-import { existsDifferentText, heldHeading, heldLines, removedPanelText, REVIEW_ELSEWHERE_LINE, sourceLines, uploadFacts, uploadNotes } from "@/lib/localflow/pipeline/archiveText";
+import { existsDifferentText, heldHeading, heldLines, removedPanelText, sourceLines, uploadFacts, uploadNotes } from "@/lib/localflow/pipeline/archiveText";
 import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
+import { reviewCoursePage } from "@/lib/localflow/review/urls";
 import FinalTable from "./FinalTable";
 import QcSection from "./QcSection";
 
@@ -26,9 +27,7 @@ export function UploadLine({ detail }: { detail: CourseDetailResponse }) {
         <section className="flex min-w-0 flex-col gap-1 rounded border border-border bg-card p-3 text-sm" aria-label="Held for review">
           <p className="font-medium">{heldHeading(a.held)}</p>
           {held.map((l) => <p key={l}>{l}</p>)}
-          {a.held.why === "needs-review" && (detail.run.reviewLinkable
-            ? <Link href={`/local/review/${encodeURIComponent(detail.key)}`} className="text-xs underline">Open the review page</Link>
-            : <p className="text-xs text-muted-foreground">{REVIEW_ELSEWHERE_LINE}</p>)}
+          {a.held.why === "needs-review" && <Link href={reviewCoursePage(detail.key, detail.run.id)} className="text-xs underline">Open the review page</Link>}
         </section>
       )}
       {uploaded && <p className="text-xs text-muted-foreground">{state}{facts === "" ? "" : ` · ${facts}`}</p>}
