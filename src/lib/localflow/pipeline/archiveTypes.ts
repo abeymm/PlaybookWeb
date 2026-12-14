@@ -7,7 +7,7 @@ import type { FinalCleanup } from "./types";
 // Nothing here carries a vendor id, a bucket name, the archive path, a hash or the receipt's file list.
 
 export type PushResult =
-  | "ok" | "dry-run" | "upload-failed" | "verify-failed" | "refused" | "marker-failed" | "receipt-failed" | "skipped-no-verdict" | "folder-changed" | "exists-different";
+  | "ok" | "dry-run" | "upload-failed" | "verify-failed" | "refused" | "marker-failed" | "receipt-failed" | "skipped-no-verdict" | "folder-changed" | "exists-different" | "held-for-review";
 
 /** The ledger row's `push` object, bounded. The driver's `error` text is never read. */
 export interface PushRecord {
@@ -24,6 +24,18 @@ export interface PushRecord {
   /** Exists-different only: how many archive files differ, and up to 20 of their names (relative to the course folder). */
   different?: number;
   differentFiles?: string[];
+  /** Held-for-review only: why the course was not uploaded. Absent for any other value. */
+  why?: HeldWhy;
+}
+
+/** Why a finished course was held back from the upload. */
+export type HeldWhy = "needs-review" | "no-review-result";
+/** A course held for review: `ready` = the owner's decisions file is newer than the held attempt (the next start runs it). */
+export interface HeldState {
+  why: HeldWhy;
+  ready: boolean;
+  /** Present only when an earlier upload of the course is in the archive (an ok push row or a receipt). */
+  earlierUpload?: true;
 }
 
 export interface SummarySources {
@@ -53,8 +65,9 @@ export interface CourseSummary {
 }
 
 /** none: nothing uploaded. trial: only a dry run. uploaded: a receipt matches the newest ok result. changed: the course ran again
- *  after the upload. failed: the newest result's upload failed. */
-export type UploadState = "none" | "trial" | "uploaded" | "changed" | "failed";
+ *  after the upload. failed: the newest result's upload failed.
+ *  held: the newest row is a held-for-review row (nothing was sent). */
+export type UploadState = "none" | "trial" | "uploaded" | "changed" | "failed" | "held";
 /** present: the folder exists (or there is nothing to say). removed: gone after an upload. missing: gone, never uploaded. */
 export type LocalState = "present" | "removed" | "missing";
 
@@ -81,6 +94,8 @@ export interface CourseArchive {
   /** From that push: the true count of different files and up to 20 names, each as the parser kept it. Present only when given. */
   different?: number;
   differentFiles?: string[];
+  /** Present only when the newest row of the course is a held-for-review row. */
+  held?: HeldState;
 }
 
 /** The part of CourseArchive the board shows, plus the hole count (from the saved summary, for a course whose timing file is gone). */
@@ -90,6 +105,7 @@ export interface BoardArchive {
   keptForReview: boolean;
   removalIncomplete: boolean;
   holes: number | null;
+  held?: HeldState;
 }
 
 export interface ArchiveTotals {

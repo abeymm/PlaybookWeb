@@ -5,10 +5,11 @@
 import { cleanupOfRelevance } from "./finalfile";
 import { cleanNameTo, isObj } from "./plan";
 import { LONG_DIGIT_RUN, safeToken } from "./redact";
+import type { HeldWhy } from "./archiveTypes";
 import type { CourseSummary, PushRecord, PushResult, SummarySources } from "./types";
 
 export const PUSH_RESULTS: ReadonlySet<string> = new Set<PushResult>([
-  "ok", "dry-run", "upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "skipped-no-verdict", "folder-changed", "exists-different",
+  "ok", "dry-run", "upload-failed", "verify-failed", "refused", "marker-failed", "receipt-failed", "skipped-no-verdict", "folder-changed", "exists-different", "held-for-review",
 ]);
 const MAX_MAP = 100;
 /** The name is kept longer than it is shown: the server hides vendor ids first and then cuts it to the display length (a cut must not leave a piece of an id). */
@@ -95,13 +96,18 @@ function differentFilesOf(v: unknown, key: string | undefined): string[] | null 
   return out;
 }
 
+/** The two exact reasons of a held-for-review push; anything else is dropped. */
+const heldWhyOf = (v: unknown): HeldWhy | null => (v === "needs-review" || v === "no-review-result" ? v : null);
+
 /** The ledger row's `push`, or null when it is not an object or its `result` is not a known value. */
 export function parsePush(v: unknown, courseKey?: string): PushRecord | null {
   if (!isObj(v) || typeof v.result !== "string" || !PUSH_RESULTS.has(v.result)) return null;
   const alreadyThere = nonNeg(v.alreadyThere);
   const different = nonNeg(v.different);
   const differentFiles = differentFilesOf(v.differentFiles, courseKey);
+  const why = heldWhyOf(v.why);
   return {
+    ...(why === null ? {} : { why }),
     ...(alreadyThere === null ? {} : { alreadyThere }),
     ...(different === null ? {} : { different }), ...(differentFiles === null ? {} : { differentFiles }),
     result: v.result as PushResult, files: nonNeg(v.files), bytes: nonNeg(v.bytes), storageClass: safeToken(v.storageClass),

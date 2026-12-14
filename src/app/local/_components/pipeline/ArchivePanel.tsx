@@ -1,7 +1,8 @@
 // ArchivePanel — what the course page says about the upload: the panel for a course whose local files were removed (with the facts the
 // driver saved, which survive), and the lines for a course that still has its files (its upload facts and the upload notes).
 
-import { existsDifferentText, removedPanelText, sourceLines, uploadFacts, uploadNotes } from "@/lib/localflow/pipeline/archiveText";
+import Link from "next/link";
+import { existsDifferentText, heldHeading, heldLines, removedPanelText, REVIEW_ELSEWHERE_LINE, sourceLines, uploadFacts, uploadNotes } from "@/lib/localflow/pipeline/archiveText";
 import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
 import FinalTable from "./FinalTable";
 import QcSection from "./QcSection";
@@ -17,9 +18,19 @@ export function UploadLine({ detail }: { detail: CourseDetailResponse }) {
   const state = a.upload === "changed" ? "Changed since upload" : a.keptForReview ? "Uploaded · kept for review" : "Uploaded";
   const notes = uploadNotes(a);
   const different = existsDifferentText(a, detail.key);
-  if (!uploaded && notes.length === 0 && different === null) return null;
+  const held = heldLines(a);
+  if (!uploaded && notes.length === 0 && different === null && held.length === 0) return null;
   return (
     <>
+      {a.held && (
+        <section className="flex min-w-0 flex-col gap-1 rounded border border-border bg-card p-3 text-sm" aria-label="Held for review">
+          <p className="font-medium">{heldHeading(a.held)}</p>
+          {held.map((l) => <p key={l}>{l}</p>)}
+          {a.held.why === "needs-review" && (detail.run.reviewLinkable
+            ? <Link href={`/local/review/${encodeURIComponent(detail.key)}`} className="text-xs underline">Open the review page</Link>
+            : <p className="text-xs text-muted-foreground">{REVIEW_ELSEWHERE_LINE}</p>)}
+        </section>
+      )}
       {uploaded && <p className="text-xs text-muted-foreground">{state}{facts === "" ? "" : ` · ${facts}`}</p>}
       {notes.map((n) => <p key={n} className="text-xs text-muted-foreground">{n}</p>)}
       {different && (

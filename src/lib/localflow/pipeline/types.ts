@@ -104,7 +104,7 @@ export interface CompletedItem {
   thisStart: boolean;
   /** Failed, the driver is alive and the course is in this start's list: a retry may still come. */
   mayRetry: boolean;
-  /** Failed and the driver is not alive: a resumed batch runs it again (it has no done mark). */
+  /** Failed (or held for review with newer owner decisions) and the driver is not alive: a resumed batch runs it again. */
   retryOnResume: boolean;
   /** Cut off by a stop: status "failed" with failure class "interrupted". Not an error of the course. The page
    *  shows "Paused" or "Stopped" (see RunControl.resumable) in place of "failed"; `status` keeps the raw value. */
@@ -250,6 +250,8 @@ export interface PlanResponse {
   /** The first 200 courses in run order. */
   shown: PlanCourse[];
   counts: { fresh: number; failedBefore: number; cutOff: number };
+  /** Courses that wait for the owner's review and are not started (only when above 0). */
+  heldForReview?: number;
   /** Courses with a "run again" still waiting (only when the driver said so). */
   pendingRerun?: number;
   /** Answer of "rerunPlan": the step it starts from and the steps that will run (known step names only). */
@@ -517,7 +519,7 @@ export interface CourseQc {
 /** Everything the course drill-down page shows, for a course in any state. Picked fields only; no vendor id. */
 export interface CourseDetailResponse {
   /** `resumable` is RunControl.resumable of the run: the header reads "Paused" or "Stopped" for a cut-off course. */
-  run: { id: RunId; live: boolean; hasRunFile: boolean; resumable: boolean };
+  run: { id: RunId; live: boolean; hasRunFile: boolean; resumable: boolean; reviewLinkable: boolean };
   key: string;
   name: string | null;
   state: string | null;

@@ -22,6 +22,8 @@ export interface BoardInput {
   /** Epoch milliseconds. */
   now: number;
   facts: (key: string) => Facts;
+  /** Keys of courses held for review whose owner decisions are newer than the held attempt: a resumed batch runs them (like a failed one). */
+  readyHeld?: ReadonlySet<string>;
 }
 
 export interface Board {
@@ -87,7 +89,7 @@ function completedFromRow(row: LedgerRow, input: BoardInput, inToRun: boolean): 
     key: row.key, name: f.name, state: f.state, status: row.status, failureClass: row.failureClass, attempt: row.attempt,
     endedAt: row.ended, seconds: row.seconds, thisStart,
     mayRetry: failed && input.driverAlive && inToRun && thisStart,
-    retryOnResume: failed && !input.driverAlive, interrupted: isInterrupted(row.status, row.failureClass),
+    retryOnResume: (failed || input.readyHeld?.has(row.key) === true) && !input.driverAlive, interrupted: isInterrupted(row.status, row.failureClass),
     ...(row.rerunFrom === undefined ? {} : { rerunFrom: row.rerunFrom }), ...(row.uploadOnly === true ? { uploadOnly: true as const } : {}),
   };
 }

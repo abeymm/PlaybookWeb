@@ -1,6 +1,7 @@
 // archiveText.ts — pure: the words of the upload and removal facts on the board and the course page. Client-safe.
 
 import { localTime } from "./format";
+import type { HeldState } from "./archiveTypes";
 import type { ArchiveTotals, BoardArchive, CourseArchive, SummarySources } from "./types";
 
 /** `tone` picks the colour (a key of STATUS_CLASS): ok, paused (amber), failed (red), stopped (neutral). */
@@ -10,8 +11,9 @@ export interface ArchiveChip {
 }
 
 /** The chips of one board row: one for the upload state (none for "none") and a warning when removal was not finished. */
-export function archiveChips(a: Pick<BoardArchive, "upload" | "local" | "keptForReview" | "removalIncomplete">): ArchiveChip[] {
+export function archiveChips(a: Pick<BoardArchive, "upload" | "local" | "keptForReview" | "removalIncomplete" | "held">): ArchiveChip[] {
   const chips: ArchiveChip[] = [];
+  if (a.upload === "held" && a.held) chips.push({ text: heldHeading(a.held), tone: "paused" });
   if (a.upload === "uploaded") {
     chips.push({ text: a.local === "removed" ? "Uploaded · local files removed" : a.keptForReview ? "Uploaded · kept for review" : "Uploaded", tone: "ok" });
   } else if (a.upload === "changed") chips.push({ text: "Changed since upload", tone: "paused" });
@@ -19,6 +21,26 @@ export function archiveChips(a: Pick<BoardArchive, "upload" | "local" | "keptFor
   else if (a.upload === "trial") chips.push({ text: "Trial only", tone: "stopped" });
   if (a.removalIncomplete) chips.push({ text: "Removal not finished", tone: "paused" });
   return chips;
+}
+
+/** The heading and board chip of a held course. */
+export const heldHeading = (h: HeldState): string =>
+  h.ready ? "Upload held · new decisions, resume to apply" : h.why === "needs-review" ? "Upload held · waiting for your review" : "Upload held · no review result";
+
+const HELD_END = "This attempt sent nothing to the archive.";
+const HELD_EARLIER = "An earlier upload of this course is in the archive. It is not replaced.";
+/** Shown instead of the review link when the review pages read another run folder. */
+export const REVIEW_ELSEWHERE_LINE = "The review pages are set to another run folder, so this course cannot be opened for review from here.";
+
+/** The course page lines of a held course; empty for any other course. */
+export function heldLines(a: Pick<CourseArchive, "held"> | undefined | null): string[] {
+  const h = a?.held;
+  if (!h) return [];
+  const end = h.earlierUpload === true ? [HELD_EARLIER, HELD_END] : [HELD_END];
+  if (h.ready) return ["Your review decisions are newer than this attempt. Resume the run to apply them. The course is uploaded once the review is settled.", ...end];
+  return h.why === "needs-review"
+    ? ["This course needs your review. It is not uploaded until you have reviewed it.", "Review it, then resume the run. The resume applies your decisions and uploads the course once the review is settled.", ...end]
+    : ["This course has no review result, so it is not uploaded. Run it again from the quality check step.", ...end];
 }
 
 const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];

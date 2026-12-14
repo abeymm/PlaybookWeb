@@ -14,12 +14,14 @@
 //   keptForReview, removalAsked: from the newest row whose push result is "ok" (one row for both)
 //   existsDifferent, different, differentFiles: from the newest row that has a push, when its result is exists-different and it is also the newest row of the course
 //   alreadyThere: from the newest row that has a push; uploadOnly: from the newest row (an attempt that only retried the upload)
+//   held: the newest row of the course is a held-for-review row (nothing was sent); state "held" wins over the receipt rules above
 //   removalIncomplete: removal asked, not kept for review, the folder exists, and no finished row came after that push
 // A receipt describes the archive copy: its facts are given for "uploaded" and "changed".
 
 import type { LedgerRow } from "./ledger";
 import { nonNeg, summaryIsEmpty } from "./ledgerArchive";
 import { MISSING_REASON, REMOVED_REASON } from "./archiveText";
+import type { HeldState } from "./archiveTypes";
 import { isObj } from "./plan";
 import { safeToken } from "./redact";
 import type { ArchiveTotals, CourseArchive, CourseSummary, LocalState, PushResult } from "./types";
@@ -49,6 +51,15 @@ export function parseReceipt(value: unknown, key: string): PushReceipt | null {
     attempt, pushedAt: Number.isFinite(t) ? new Date(t).toISOString() : null, storageClass: safeToken(value.storageClass),
     files: nonNeg(value.files), bytes: nonNeg(value.bytes),
   };
+}
+
+/** The release rule of a held course. Twin of `review_hold` in `batch_us.py`: waiting until the owner's decisions file is modified later than
+ *  the held row's `started` time; an unreadable `started` with a file counts as ready; no file is waiting.
+ *  Known differences from the Python twin: the Web accepts only a plain file and reads milliseconds; Python follows links and reads finer time. */
+export function heldReady(started: string | null, decisionsMtimeMs: number | null): boolean {
+  if (decisionsMtimeMs === null) return false;
+  const t = started === null ? Number.NaN : Date.parse(started);
+  return Number.isFinite(t) ? decisionsMtimeMs > t : true;
 }
 
 /** A key -> its rows, in file order (one pass). */
@@ -87,9 +98,12 @@ function uploadOf(rows: LedgerRow[], receipt: PushReceipt | null, newestOk: Ledg
 }
 
 /** The archive facts of ONE course. `rows` are its ledger rows, oldest to newest (the caller passes one key's rows only). */
-export function deriveArchive(rows: LedgerRow[], receipt: PushReceipt | null, folderExists: boolean): ArchiveFacts {
+export function deriveArchive(rows: LedgerRow[], receipt: PushReceipt | null, folderExists: boolean, decisionsMtimeMs: number | null = null): ArchiveFacts {
   const newestOkAt = lastWhere(rows, (r) => r.status === "ok");
-  const upload = uploadOf(rows, receipt, rows[newestOkAt]);
+  const newest = rows[rows.length - 1];
+  const held: HeldState | null = newest?.push?.result === "held-for-review" && newest.push.why !== undefined
+    ? { why: newest.push.why, ready: heldReady(newest.started, decisionsMtimeMs), ...(receipt !== null || rows.some((r) => r.push?.result === "ok") ? { earlierUpload: true as const } : {}) } : null;
+  const upload = newest?.push?.result === "held-for-review" ? "held" : uploadOf(rows, receipt, rows[newestOkAt]);
   const local = folderExists ? "present" : upload === "uploaded" ? "removed" : newestOkAt >= 0 ? "missing" : "present";
   const okPushAt = lastWhere(rows, (r) => r.push?.result === "ok");
   const okPush = rows[okPushAt]?.push;
@@ -104,6 +118,7 @@ export function deriveArchive(rows: LedgerRow[], receipt: PushReceipt | null, fo
     ...(newestPush?.result === "exists-different" && rows[rows.length - 1]?.push === newestPush // only while no later attempt row came after it
       ? { existsDifferent: true as const, ...(newestPush.different === undefined ? {} : { different: newestPush.different }), ...(newestPush.differentFiles === undefined ? {} : { differentFiles: newestPush.differentFiles }) }
       : {}),
+    ...(held === null ? {} : { held }),
     ...(alreadyThere === undefined ? {} : { alreadyThere }), ...(rows[rows.length - 1]?.uploadOnly === true ? { uploadOnly: true as const } : {}),
     upload, local, keptForReview, removalAsked, removalIncomplete: removalAsked && !keptForReview && folderExists && !finishedAfter,
     files: facts ? receipt.files : null, bytes: facts ? receipt.bytes : null, storageClass: facts ? receipt.storageClass : null,

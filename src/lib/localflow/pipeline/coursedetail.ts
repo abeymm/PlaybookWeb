@@ -121,6 +121,8 @@ export interface CourseFacts {
   now: number;
   /** The steps a "run again" may start from when the page may offer it (start from the page is possible); null or absent when not. */
   rerunStages?: string[] | null;
+  /** This run folder is the one the review pages read (same fact as the board's `reviewLinkable`). Absent: false. */
+  reviewLinkable?: boolean;
   /** The course folder exists on this Mac (one lstat); false: no run again is offered. Absent: not checked. */
   folderExists?: boolean;
   /** The run's recorded start uploads (for the note beside "Run again…"); absent or false: no note. */
@@ -190,7 +192,7 @@ const pickArchive = (a: CourseArchive): CourseArchive => ({
   files: a.files, bytes: a.bytes, storageClass: a.storageClass, pushedAt: a.pushedAt,
   ...(a.alreadyThere === undefined ? {} : { alreadyThere: a.alreadyThere }), ...(a.uploadOnly === true ? { uploadOnly: true as const } : {}),
   ...(a.folderChanged === true ? { folderChanged: true as const } : {}),
-  ...(a.existsDifferent === true ? { existsDifferent: true as const } : {}),
+  ...(a.existsDifferent === true ? { existsDifferent: true as const } : {}), ...(a.held === undefined ? {} : { held: a.held }),
   ...(a.different === undefined ? {} : { different: a.different }), ...(a.differentFiles === undefined ? {} : { differentFiles: a.differentFiles }),
 });
 
@@ -214,7 +216,7 @@ export function buildCourseDetail(f: CourseFacts): CourseDetailResponse {
   const attemptStart = attemptStartOf(f.marker, rows);
   const startMs = attemptStart === null || !Number.isFinite(Date.parse(attemptStart)) ? Number.POSITIVE_INFINITY : Date.parse(attemptStart);
   return {
-    run: { id: f.runId, live: f.live, hasRunFile: f.run !== null, resumable: f.resumable }, key: f.key, name: f.name, state: f.state, lane, stalled,
+    run: { id: f.runId, live: f.live, hasRunFile: f.run !== null, resumable: f.resumable, reviewLinkable: f.reviewLinkable === true }, key: f.key, name: f.name, state: f.state, lane, stalled,
     attempt: f.marker ? f.marker.attempt : headerAttempt(attempts[0]), runningSince: f.marker?.started ?? null, attempts,
     stages: stageStrip(f, attemptStart, rows[rows.length - 1]), holes: holeProgress(f.holeFiles, startMs, f.timing?.holes ?? null), qc: f.qc,
     hasLog: f.hasLog, merge: f.merge, final: f.final, generatedAt: new Date(f.now).toISOString(), rerun: rerunFor(f, lane, attempts[0]),

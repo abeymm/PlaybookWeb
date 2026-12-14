@@ -328,10 +328,11 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
   const saved = summaryNamesFor(`${root}\0${id}`, stamp, ledger.rows, hide, (key) => ownIdKnown(key, ledger, wl.map));
   const names = new Map([...listNames, ...saved]);
   const facts = makeFacts(root, id, run, markers, wl.map, ledger.rows, names);
-  const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts });
+  const readyHeld = new Set([...archives].flatMap(([key, a]) => (a.held?.ready ? [key] : [])));
+  const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts, readyHeld });
   const courses = buildCourseRows(b, wl.map, (key) => facts(key).name).map((x) => {
     const a = archives.get(x.key);
-    const archive = a && { upload: a.upload, local: a.local, keptForReview: a.keptForReview, removalIncomplete: a.removalIncomplete, holes: a.summary?.holes ?? null };
+    const archive = a && { upload: a.upload, local: a.local, keptForReview: a.keptForReview, removalIncomplete: a.removalIncomplete, holes: a.summary?.holes ?? null, ...(a.held && { held: a.held }) };
     return { ...x, detail: hide(x.detail), worklistClass: hide(x.worklistClass), ...(archive && { archive }) };
   });
   return {
@@ -558,7 +559,7 @@ export function loadCourseDetail(root: string, id: string, key: string, opts?: S
     merge: merged === null ? null : { writtenAt: merged.writtenAt, stale: merged.stale, counts: merged.counts },
     final: final === null ? null : { writtenAt: final.writtenAt, stale: final.stale, counts: final.counts, unowned: final.unowned, cleanup: final.cleanup }, now: c.now(), redact: hideOwn,
     resumable: run !== null && blockerFor(root, id, run, opts ?? {}, c.env, c.now()) === null,
-    archive, summary, folderExists: archive.folderExists, uploadOn: run?.launch ? uploadOf(run.launch).on : false,
+    archive, summary, folderExists: archive.folderExists, reviewLinkable: ((r) => r.ok && r.root === runDir(root, id))(getReviewRoot(c.env)), uploadOn: run?.launch ? uploadOf(run.launch).on : false,
     rerunStages: run !== null && !live && rerunOffered(root, id, run, markers, opts, c) ? rerunStagesFor(run) : null,
   });
   return { ok: true, course };

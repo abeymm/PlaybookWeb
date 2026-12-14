@@ -7,7 +7,8 @@ import { isValidCourseKey } from "@/lib/localflow/config";
 import { archiveTotals, deriveArchive, parseReceipt, rowsByKey, type ArchiveFacts, type PushReceipt } from "./archive";
 import type { LedgerRow } from "./ledger";
 import { lstatOrNull } from "./lstatOrNull";
-import { courseDir, pushDir, receiptPath } from "./paths";
+import { overridePath } from "@/lib/localflow/review/paths";
+import { courseDir, pushDir, receiptPath, runDir } from "./paths";
 import type { ArchiveTotals } from "./types";
 
 const RECEIPT_MAX_BYTES = 2_000_000;
@@ -43,11 +44,19 @@ function readReceipt(root: string, id: string, key: string): PushReceipt | null 
   return receipt;
 }
 
+/** Modification time (ms) of the owner's decisions file `<out-root>/overrides/<key>.json` (the review tool's own path), or null when it is not a plain file.
+ *  Only asked for a course whose newest row is held for review; nothing else of the file is read. */
+function decisionsMtime(root: string, id: string, key: string, rows: LedgerRow[]): number | null {
+  if (rows[rows.length - 1]?.push?.result !== "held-for-review") return null;
+  const st = lstatOrNull(overridePath(runDir(root, id), key));
+  return st?.isFile() === true ? st.mtimeMs : null;
+}
+
 /** The archive facts of one course (its own ledger rows, oldest to newest): one lstat of its folder, one receipt read. */
 export function archiveOf(root: string, id: string, key: string, rows: LedgerRow[]): ArchiveFacts & { folderExists: boolean } {
   const folderExists = lstatOrNull(courseDir(root, id, key)) !== null;
   const receipt = lstatOrNull(pushDir(root, id))?.isDirectory() === true ? readReceipt(root, id, key) : null;
-  return { ...deriveArchive(rows, receipt, folderExists), folderExists };
+  return { ...deriveArchive(rows, receipt, folderExists, decisionsMtime(root, id, key, rows)), folderExists };
 }
 
 /** Facts for every course that has a push row or a receipt, and the run totals. No walk of `runs/`. */
@@ -58,7 +67,7 @@ export function boardArchives(root: string, id: string, rows: LedgerRow[]): { by
   for (const [key, own] of rowsByKey(rows)) {
     if (!receipts.has(key) && !own.some((r) => r.push !== undefined)) continue;
     const folderExists = lstatOrNull(courseDir(root, id, key)) !== null;
-    const archive = deriveArchive(own, receipts.has(key) ? readReceipt(root, id, key) : null, folderExists);
+    const archive = deriveArchive(own, receipts.has(key) ? readReceipt(root, id, key) : null, folderExists, decisionsMtime(root, id, key, own));
     byKey.set(key, archive);
     items.push({ archive, folderExists });
   }

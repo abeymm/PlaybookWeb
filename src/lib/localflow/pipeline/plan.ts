@@ -37,6 +37,8 @@ export interface PlanLine {
   doneNotUploaded?: number;
   /** Present only when the `upload` object has a whole number `uploadOnly`: courses that would get an upload-only attempt. */
   uploadOnly?: number;
+  /** Courses the driver holds for review and does not start; 0 when the line has none or a bad value. */
+  heldForReview: number;
 }
 
 /** The plan command: the checked python directly (no caffeinate), `--plan` among the driver flags (before any `--` tail). */
@@ -97,7 +99,7 @@ export function parsePlanLine(stdout: string): PlanLine | null {
   if (!Array.isArray(toRun) || toRun.length > MAX_PLAN_COURSES) return null;
   const entries = toRun.map(parseEntry);
   if (entries.some((e) => e === null)) return null;
-  const line: PlanLine = { sha: v.worklistSha256, rows, inScope, done, skipped, beyondLimit, toRun: entries as PlanEntry[] };
+  const line: PlanLine = { sha: v.worklistSha256, rows, inScope, done, skipped, beyondLimit, toRun: entries as PlanEntry[], heldForReview: count(v.heldForReview) ? v.heldForReview : 0 };
   if (count(v.pendingRerun)) line.pendingRerun = v.pendingRerun;
   const rerun = parseRerun(v.rerun);
   if (rerun !== undefined) line.rerun = rerun;
@@ -133,7 +135,7 @@ export function toPlanResponse(run: string, startedAt: string, p: PlanLine, rows
   for (const c of all) counts[c.last === "new" ? "fresh" : c.last === "failed" ? "failedBefore" : "cutOff"]++;
   return {
     run, sha: p.sha, startedAt, rows: p.rows, inScope: p.inScope, done: p.done, skipped: p.skipped, beyondLimit: p.beyondLimit,
-    toRun: all.length, shown: all.slice(0, SHOWN_COURSES), counts,
+    toRun: all.length, shown: all.slice(0, SHOWN_COURSES), counts, ...(p.heldForReview > 0 ? { heldForReview: p.heldForReview } : {}),
     ...(p.pendingRerun === undefined ? {} : { pendingRerun: p.pendingRerun }), ...(p.rerun === undefined ? {} : { rerun: p.rerun }),
     ...(upload?.on ? { upload: { on: true as const, removeLocal: upload.removeLocal, doneNotUploaded: p.doneNotUploaded ?? 0, ...(p.uploadOnly === undefined ? {} : { uploadOnly: p.uploadOnly }) } } : {}),
   };

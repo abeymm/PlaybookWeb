@@ -5,10 +5,13 @@ import type { PlanResponse, PlanUpload } from "./types";
 
 export const NOTHING_TO_RUN = "Nothing to run. Every course in the list is done or skipped.";
 
+export const NOTHING_WITH_HELD = "Nothing to run. Every course in the list is done, skipped or waiting for your review.";
+
 export const NOTHING_WITH_SETTINGS = "Nothing to run with this run's settings.";
 
 /** The sentence for a plan with nothing to run: the settings one when rows are held back by the shard filter or the limit. */
-export const nothingText = (p: PlanResponse): string => (p.rows - p.inScope > 0 || p.beyondLimit > 0 ? NOTHING_WITH_SETTINGS : NOTHING_TO_RUN);
+export const nothingText = (p: PlanResponse): string =>
+  p.rows - p.inScope > 0 || p.beyondLimit > 0 ? NOTHING_WITH_SETTINGS : (p.heldForReview ?? 0) > 0 ? NOTHING_WITH_HELD : NOTHING_TO_RUN;
 
 /** "Start 1 course" / "Start 12 courses". */
 export const startLabel = (n: number): string => `Start ${n} ${n === 1 ? "course" : "courses"}`;
@@ -33,6 +36,8 @@ export function planSummary(p: PlanResponse): string[] {
   if (p.skipped > 0) lines.push(`Skipped (cannot run): ${p.skipped}`);
   if (p.beyondLimit > 0) lines.push(`Held back by the run's limit: ${p.beyondLimit}`);
   if (p.rows - p.inScope > 0) lines.push(`Outside the run's shard filter: ${p.rows - p.inScope}`);
+  const held = p.heldForReview ?? 0;
+  if (held > 0) lines.push(held === 1 ? "1 course waits for your review and is not started." : `${held} courses wait for your review and are not started.`);
   return [...lines, ...uploadLines(p.upload)];
 }
 

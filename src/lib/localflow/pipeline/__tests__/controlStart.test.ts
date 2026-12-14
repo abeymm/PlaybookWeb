@@ -107,7 +107,7 @@ describe("parsePlanLine", () => {
   const line = (o: unknown): string => JSON.stringify(o) + "\n";
   it("accepts the contract example", () => {
     const p = parsePlanLine(line(base()));
-    expect(p).toEqual({ sha: SHA, rows: 5, inScope: 4, done: 1, skipped: 1, beyondLimit: 0, toRun: [{ key: K1, club: "Club", course: "Links", city: "Reno", state: "NV" }] });
+    expect(p).toEqual({ sha: SHA, rows: 5, inScope: 4, done: 1, skipped: 1, beyondLimit: 0, heldForReview: 0, toRun: [{ key: K1, club: "Club", course: "Links", city: "Reno", state: "NV" }] });
   });
   it("accepts null name fields", () => {
     const o = base();
