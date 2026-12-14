@@ -155,6 +155,8 @@ Always true, even without the guides:
 - Nothing under `/local` touches Amplify, S3, or a Lambda; hosted builds return 404 for every `/local/api` handler.
 - Under `/local`, vendor ids and the id secret never leave the server: never in argv, logs or responses.
 - `/book` copy rules: never name a data source or method, no competitor names, no score promises, no course counts.
+- Hidden pages live in one list, `src/lib/hiddenRoutes.ts` (exact paths): each redirects to `/` (`next.config.ts`), leaves the sitemap and is disallowed in robots. The page files stay; un-hide by removing the line.
+- `src/lib/publicCopy.test.ts` scans public copy (`src/app`, `src/content`, not `admin`, `local`, `api`, `dashboard`) and fails on the word "AI" and similar wording.
 
 ## Components
 
