@@ -7,6 +7,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { isHidden } from "@/lib/hiddenRoutes";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboardIcon,
@@ -96,7 +97,7 @@ export default function DashboardShell({
 
             {/* Navigation */}
             <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Dashboard">
-              {sidebarItems.map((item) => {
+              {sidebarItems.filter((item) => !isHidden(item.href)).map((item) => {
                 const isActive = pathname === item.href;
                 return (
                   <Link

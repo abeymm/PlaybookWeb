@@ -63,7 +63,7 @@ const integrationTiers = [
     description: "Test the waters together",
     features: [
       "Technical collaboration",
-      "Limited deployment (5-10 courses)",
+      "Limited deployment",
       "Joint evaluation period",
       "No upfront commitment",
     ],

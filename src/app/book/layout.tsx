@@ -3,7 +3,7 @@ import { Barlow, Barlow_Condensed } from "next/font/google";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { canonical } from "@/lib/seo";
 import { breadcrumbSchema, faqSchema, webPageSchema } from "@/lib/structuredData";
-import { FAQ, PAGE } from "./_components/copy";
+import { PAGE, visibleFaqItems } from "./_components/copy";
 import { BOOK_OG_IMAGE } from "./_images";
 
 // The book's own type: Barlow Condensed for display, Barlow for body. Scoped to /book through the
@@ -44,10 +44,8 @@ export const metadata: Metadata = {
 };
 
 export default function BookLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  // Answers that still hold an owner placeholder stay out of the structured data.
-  const faqs = FAQ.items
-    .filter((item) => !item.placeholder)
-    .map(({ question, answer }) => ({ question, answer }));
+  // Answers that still hold an owner placeholder stay out of the page and the structured data.
+  const faqs = visibleFaqItems().map(({ question, answer }) => ({ question, answer }));
 
   return (
     <>

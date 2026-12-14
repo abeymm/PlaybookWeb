@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/seo";
+import { hiddenDisallowPaths } from "@/lib/hiddenRoutes";
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -13,6 +14,7 @@ export default function robots(): MetadataRoute.Robots {
           "/private/",
           "/protected/",
           "/api/",
+          ...hiddenDisallowPaths(),
         ],
       },
     ],

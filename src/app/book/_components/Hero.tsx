@@ -7,7 +7,7 @@ import { useBookStore } from "./store";
 import { BuyButton, Container, Eyebrow, PacksLine } from "./ui";
 
 export function Hero() {
-  const { courses, course, selectCourse, price, shop } = useBookStore();
+  const { courses, course, selectCourse, price } = useBookStore();
 
   return (
     <section id="top" className="bg-book-green pb-14 pt-10 text-book-cream md:pb-16 md:pt-14">
@@ -48,9 +48,6 @@ export function Hero() {
               {price} <span className="font-normal text-book-mint">· {HERO.priceTail}</span>
             </span>
           </div>
-          {shop.isBuyUrlPlaceholder ? (
-            <p className="text-[13px] text-book-mint">[Shopify link: set NEXT_PUBLIC_BOOK_BUY_URL]</p>
-          ) : null}
           <PacksLine />
 
           <div className="flex flex-wrap gap-x-6 gap-y-1">

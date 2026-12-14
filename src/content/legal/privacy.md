@@ -1,9 +1,9 @@
 ---
 title: Privacy Policy
-version: 2026-03-01
-effective_date: 2026-03-01
+version: 2026-11-20
+effective_date: 2026-11-20
 requires_reacceptance: false
-summary: How Golf Playbook collects, uses, and protects your information when you use our app and website. No material changes in this revision.
+summary: How Golf Playbook collects, uses, and protects your information when you use our app and website. This revision updates the vendor names, describes the website forms, and describes the Caddie in plain words.
 seo_description: How Golf Playbook collects, uses, and protects your information when you use our app and website.
 intro: |
   This Privacy Policy explains how Expert Craft Inc. ("we," "us," or "our") collects, uses, and protects your information when you use Golf Playbook. This policy applies to our mobile application, website, and all related services. By using our Service, you agree to the practices described in this policy. Please also review our [Terms of Service](/terms).
@@ -56,15 +56,23 @@ We collect different categories of information to provide and improve our Servic
 
 ### Payment Information
 
-- Payment transactions are processed by Apple (in-app) or Stripe (web)
+- Payment transactions are processed by Apple (in-app) or Shopify (orders on our online store)
 - We do not store your full credit card numbers
 - We retain transaction records for order fulfillment and legal compliance
 
-### AI Interactions
+### Website Forms
 
-- AI Caddie is powered by Apple Intelligence and runs entirely on your device
-- Your club data, shot patterns, and course strategy queries are processed locally — they are not sent to our servers or any third-party AI service
-- We may collect anonymous, aggregated usage metrics (e.g., how often AI Caddie is used) to improve the feature
+- The course request form on playbook.golf collects your email address, the course name, and a group size if you give one
+- The pre-order form on playbook.golf collects your name and email address
+- We use these details only to hold your book and to contact you about it
+- Each form sends an email to our support inbox. For a pre-order, we also send you one confirmation email. The website does not keep a database of these details
+- We do not sell these details and we do not add them to a marketing list
+
+### Caddie
+
+- The Caddie composes its advice on your device
+- Your club data, shot patterns, and course strategy queries are processed on your device for this feature. They are not sent to our servers or to any third party
+- We may collect anonymous, aggregated usage metrics (e.g., how often the Caddie is used) to improve the feature
 
 ## 3. How We Use Your Information
 
@@ -72,7 +80,7 @@ We use your information for the following purposes:
 
 - **Provide Services:** Deliver app features, create playbooks, track rounds, and enable offline access.
 - **Personalization:** Customize your experience based on your preferences and playing history.
-- **AI Caddie:** Generate personalized club recommendations and course strategy suggestions.
+- **Caddie:** Generate personalized club recommendations and course strategy suggestions.
 - **Order Fulfillment:** Process and ship printed playbook orders.
 - **Customer Support:** Respond to your questions and resolve issues.
 - **Analytics:** Understand how users interact with the app to improve features.
@@ -91,10 +99,10 @@ We work with trusted third-party service providers who help us operate our Servi
 
 - **Cloud Hosting:** Amazon Web Services (AWS)
 - **Authentication:** AWS Cognito
-- **Payment Processing:** Stripe, Apple Pay
-- **Email:** AWS SES
+- **Payment Processing:** Shopify (store orders), Apple (in-app purchases)
+- **Email:** Amazon SES (support email and pre-order confirmations)
 - **Email Broadcasts:** ConvertKit
-- **Analytics:** Mixpanel
+- **Analytics:** Zoho Apptics
 
 These providers are contractually required to protect your data and use it only for the services they provide to us.
 
@@ -119,7 +127,7 @@ We retain your information for as long as necessary to provide our services and 
 - **Round Data:** 3 years from creation date.
 - **Payment Records:** 7 years (legal and tax requirements).
 - **Cloud Backup Data:** Until you delete your account, plus 30 days for processing.
-- **AI Usage Metrics:** Aggregated usage data retained for 1 year. No personal AI interaction data is stored on our servers.
+- **Caddie Usage Metrics:** Aggregated usage data retained for 1 year. No personal Caddie interaction data is stored on our servers.
 - **Analytics Data:** 2 years in aggregated form; 90 days for individual-level data.
 - **Support Communications:** 2 years from last contact.
 
@@ -148,15 +156,15 @@ If you are a California resident, you have additional rights under the Californi
 
 To exercise your California privacy rights, contact us at [support@playbook.golf](mailto:support@playbook.golf) or call 832-533-7573. We may need to verify your identity before processing your request.
 
-## 8. AI & Automated Decision-Making
+## 8. Caddie & Automated Decision-Making
 
-Our AI Caddie feature uses automated processing to provide personalized golf recommendations. Here's what you should know:
+Our Caddie feature uses automated processing to provide personalized golf recommendations. Here's what you should know:
 
-- **On-Device Processing:** AI Caddie is powered by Apple Intelligence and runs entirely on your device. Your golf data is not sent to our servers or any third-party AI service for processing.
-- **How It Works:** AI Caddie analyzes your club distances, shot dispersion, and course terrain to generate club recommendations and strategy suggestions.
-- **No Legal Effects:** AI recommendations do not have legal or similarly significant effects on you. They are advisory suggestions only.
-- **Opt-Out:** You can choose not to use AI Caddie features. Your core app experience will not be affected.
-- **Human Review:** You always make the final decision on the course. AI recommendations are meant to assist, not replace, your judgment.
+- **On-Device Processing:** The Caddie composes its advice on your device. Your golf data is not sent to our servers or to any third party for this feature.
+- **How It Works:** The Caddie uses your club distances, shot dispersion, and course terrain to generate club recommendations and strategy suggestions.
+- **No Legal Effects:** Caddie recommendations do not have legal or similarly significant effects on you. They are advisory suggestions only.
+- **Opt-Out:** You can choose not to use the Caddie. Your core app experience will not be affected.
+- **Human Review:** You always make the final decision on the course. Caddie recommendations are meant to assist, not replace, your judgment.
 
 ## 9. Children's Privacy
 

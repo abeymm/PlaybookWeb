@@ -15,7 +15,7 @@ const comparePath = "/compare";
 const compareTitle =
   "Golf Playbook vs Arccos vs 18Birdies vs The Grint — Feature Comparison";
 const compareDescription =
-  "How Golf Playbook compares to Arccos, 18Birdies, and The Grint. Side-by-side breakdown of risk zones, weather-compensated dispersion, AI caddie, and printed yardage books.";
+  "How Golf Playbook compares to Arccos, 18Birdies, and The Grint. Side-by-side breakdown of risk zones, weather-compensated dispersion, caddie advice, and printed yardage books.";
 
 const compareFaqs = [
   {
@@ -65,7 +65,7 @@ export default function ComparePage() {
     { feature: "GPS & Yardages", gp: "yes", arccos: "yes", birdies: "yes", grint: "yes", tag: "" },
     { feature: "Color-Coded Risk Zones (R/A/G)", gp: "yes", arccos: "no", birdies: "no", grint: "no", tag: "Nowhere else" },
     { feature: "Weather-Compensated Dispersion", gp: "yes", arccos: "no", birdies: "no", grint: "no", tag: "Nowhere else" },
-    { feature: "AI Caddie & Club Recommendations", gp: "yes", arccos: "paid", birdies: "paid", grint: "no", tag: "" },
+    { feature: "Caddie & Club Recommendations", gp: "yes", arccos: "paid", birdies: "paid", grint: "no", tag: "" },
     { feature: "Personal Updatable Playbooks", gp: "yes", arccos: "no", birdies: "no", grint: "no", tag: "Nowhere else" },
     { feature: "Weather Simulation", gp: "yes", arccos: "no", birdies: "no", grint: "no", tag: "Nowhere else" },
     { feature: "Wind, Slope & Altitude Adjust", gp: "yes", arccos: "yes", birdies: "paid", grint: "no", tag: "" },

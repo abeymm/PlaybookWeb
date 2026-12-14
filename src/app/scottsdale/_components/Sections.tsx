@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
-import { APP_PLAYBOOKS, isPlaceholder } from "@/lib/book/scottsdale";
+import { APP_PLAYBOOKS } from "@/lib/book/scottsdale";
+import { isPlaceholder } from "@/lib/book/placeholder";
 import { Container, Eyebrow } from "@/app/book/_components/ui";
 import { CopyLinkButton } from "./CopyLinkButton";
 import { APPS, FOOTER, HERO, PRICING, SAMPLE } from "./copy";

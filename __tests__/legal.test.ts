@@ -167,7 +167,8 @@ describe("integration: real terms.md and privacy.md", () => {
     const doc = await loadLegalDocument("terms");
 
     expect(doc.frontmatter.title).toBe("Terms of Service");
-    expect(doc.frontmatter.requires_reacceptance).toBe(true);
+    // 2026-11-20 revision changes vendor names and Caddie wording only, so no re-acceptance.
+    expect(doc.frontmatter.requires_reacceptance).toBe(false);
     expect(doc.body_html).toContain("Permitted Use of Printed Playbooks");
     expect(doc.body_html).toContain("B2B Services");
   });
@@ -178,7 +179,9 @@ describe("integration: real terms.md and privacy.md", () => {
 
     expect(doc.frontmatter.title).toBe("Privacy Policy");
     expect(doc.frontmatter.requires_reacceptance).toBe(false);
-    expect(doc.body_html).toContain("AI Caddie");
+    expect(doc.body_html).toContain("Zoho Apptics");
+    expect(doc.body_html).not.toContain("Mixpanel");
+    expect(doc.body_html).not.toContain("Stripe");
     expect(doc.body_html).toContain("California Privacy Rights");
   });
 });

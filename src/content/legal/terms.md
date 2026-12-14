@@ -1,9 +1,9 @@
 ---
 title: Terms of Service
-version: 2026-05-24
-effective_date: 2026-05-24
-requires_reacceptance: true
-summary: We've tightened restrictions on resale and reproduction of playbooks (including printed copies). Personal use only; commercial or bulk use now requires a separate written agreement. Tap to review the full updated Terms.
+version: 2026-11-20
+effective_date: 2026-11-20
+requires_reacceptance: false
+summary: This revision updates the payment vendor name and the Caddie wording. It adds no new restrictions.
 seo_description: The terms that govern your use of the Golf Playbook app, website, and services.
 intro: |
   Welcome to Golf Playbook, operated by Expert Craft Inc. ("we," "us," or "our").
@@ -31,7 +31,7 @@ If you do not agree to these Terms, you may not access or use the Service. We ma
 Golf Playbook provides golf course strategy and planning tools, including:
 
 - **Mobile App:** Course strategy tools, playbook creation, offline access to your playbooks, round tracking, and personalized notes for golf courses.
-- **AI Caddie:** On-device club recommendations and course strategy suggestions powered by Apple Intelligence. Processes your data locally on your device. These recommendations are advisory only and should not be considered professional golf instruction.
+- **Caddie:** Club recommendations and course strategy suggestions composed on your device. Processes your data locally on your device. These recommendations are advisory only and should not be considered professional golf instruction.
 - **Print Products:** Physical printed playbooks that you can order for your favorite courses.
 - **Cloud Backup:** Automatic backup of your playbooks, rounds, and settings to our cloud servers. Backups are encrypted and enable data recovery across devices.
 - **Community Features:** Ability to share playbooks with other users and discover playbooks created by the community.
@@ -45,8 +45,8 @@ You agree to use the Service in a respectful and lawful manner. You will not:
 - Infringe on the rights or privacy of others.
 - Post or share content that is offensive, defamatory, or harmful.
 - Attempt to interfere with the Service's functionality or security.
-- Use the Service, or any content produced through it (including playbooks, printed playbooks, AI Caddie recommendations, exports, screenshots, or any derivative works), for commercial purposes, sale, resale, redistribution, public display, or any use beyond your own personal play and planning. The only exception is sharing through features built into the Service itself, such as community playbook sharing.
-- Misuse AI features by attempting to manipulate or exploit recommendations.
+- Use the Service, or any content produced through it (including playbooks, printed playbooks, Caddie recommendations, exports, screenshots, or any derivative works), for commercial purposes, sale, resale, redistribution, public display, or any use beyond your own personal play and planning. The only exception is sharing through features built into the Service itself, such as community playbook sharing.
+- Misuse the Caddie by attempting to manipulate or exploit recommendations.
 - Create multiple accounts to circumvent restrictions or abuse the Service.
 
 Violation of these guidelines may result in removal of content and/or termination of your account.
@@ -68,7 +68,7 @@ Violation of these guidelines may result in removal of content and/or terminatio
 **Limited License:** We grant you a limited, non-exclusive, non-transferable, revocable license to access and use the Service solely for your own personal, non-commercial play and planning. You may NOT, in whole or in part:
 
 - (a) sell, lease, sublicense, rent, or transfer access to your account or to any content produced through the Service;
-- (b) reproduce, scan, photocopy, photograph for distribution, screenshot for distribution, or otherwise duplicate any playbook, AI Caddie output, printed playbook, or related content;
+- (b) reproduce, scan, photocopy, photograph for distribution, screenshot for distribution, or otherwise duplicate any playbook, Caddie output, printed playbook, or related content;
 - (c) create, distribute, sell, or publish derivative works based on Service content (including modified playbooks, annotated versions, or compilations);
 - (d) use Service content to train machine-learning models, build competing products, or populate any commercial dataset; or
 - (e) circumvent, disable, or attempt to defeat any technical or contractual restriction on the Service.
@@ -77,20 +77,20 @@ The only sharing permitted is through the Service's own built-in sharing feature
 
 **Restrictions:** You may not reverse engineer, decompile, or disassemble any part of the Service, except as permitted by applicable law.
 
-## 7. AI Services Disclaimer
+## 7. Caddie Disclaimer
 
-Our AI Caddie feature provides club recommendations and course strategy suggestions based on your data and general golf principles. Please understand:
+Our Caddie feature provides club recommendations and course strategy suggestions based on your data and general golf principles. Please understand:
 
-- **Advisory Only:** AI recommendations are suggestions, not guarantees. They should be used as one input in your decision-making, not as absolute direction.
-- **Not Professional Instruction:** The AI Caddie is not a substitute for professional golf instruction or coaching. For improving your game, consult a qualified golf professional.
-- **No Accuracy Guarantee:** While we strive for accuracy, AI recommendations may not account for all course conditions, weather factors, or personal circumstances.
-- **Your Responsibility:** You are solely responsible for your on-course decisions. We are not liable for any outcomes resulting from following AI recommendations.
+- **Advisory Only:** Caddie recommendations are suggestions, not guarantees. They should be used as one input in your decision-making, not as absolute direction.
+- **Not Professional Instruction:** The Caddie is not a substitute for professional golf instruction or coaching. For improving your game, consult a qualified golf professional.
+- **No Accuracy Guarantee:** While we strive for accuracy, Caddie recommendations may not account for all course conditions, weather factors, or personal circumstances.
+- **Your Responsibility:** You are solely responsible for your on-course decisions. We are not liable for any outcomes resulting from following Caddie recommendations.
 
 ## 8. Print Products & Orders
 
 **Order Processing:** When you order a printed playbook, you are making an offer to purchase. We may accept or decline orders at our discretion. Accepted orders will be confirmed via email.
 
-**Pricing & Payment:** Prices are listed in USD and may vary based on product type, cover options, and shipping destination. All prices are subject to change. Payment is processed securely through Apple Pay or Stripe.
+**Pricing & Payment:** Prices are listed in USD and may vary based on product type, cover options, and shipping destination. All prices are subject to change. Payment is processed securely through Shopify, our online store provider.
 
 **Shipping:** We ship to addresses within the United States. Delivery times vary based on location and shipping method selected. We are not responsible for delays caused by shipping carriers.
 
@@ -117,7 +117,7 @@ We may use third-party data providers for course information. While we strive to
 
 ## 11. Payment Terms
 
-**Payment Processing:** Payments are processed securely through Apple (for in-app purchases) or Stripe (for web purchases). We do not store your full payment card information.
+**Payment Processing:** Payments are processed securely through Apple (for in-app purchases) or Shopify (for orders on our online store). We do not store your full payment card information.
 
 **Pricing:** All prices are in USD unless otherwise stated. Prices are subject to change without notice, but changes will not affect orders already placed.
 
@@ -131,7 +131,7 @@ We strive to keep the Service available and functioning properly, but we do not 
 
 THE SERVICE IS PROVIDED "AS IS" AND "AS AVAILABLE" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
 
-We do not warrant that the Service will be error-free, secure, or uninterrupted. Golf strategy information and AI recommendations are provided for informational purposes only and should not be relied upon as professional advice.
+We do not warrant that the Service will be error-free, secure, or uninterrupted. Golf strategy information and Caddie recommendations are provided for informational purposes only and should not be relied upon as professional advice.
 
 ## 14. Limitation of Liability
 

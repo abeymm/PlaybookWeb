@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { BOOK_FACTS, BOOK_PRICING } from "@/lib/book/catalog";
+import { isPlaceholder } from "@/lib/book/placeholder";
 import * as copy from "../copy";
 
 function collectStrings(value: unknown, out: string[] = []): string[] {
@@ -58,9 +61,10 @@ describe("companion app", () => {
     const faq = copy.FAQ.items.find((i) => i.id === "competition");
     expect(faq?.answer).toContain("not a ruling");
   });
-  it("links to /get with six items", () => {
+  it("links to /get with five items and no Apple Watch item", () => {
     expect(copy.APP.href).toBe("/get");
-    expect(copy.APP.items.length).toBe(6);
+    expect(copy.APP.items.length).toBe(5);
+    expect(collectStrings(copy.APP.items).join(" ")).not.toMatch(/watch|wrist/i);
   });
 });
 
@@ -72,7 +76,7 @@ describe("update promise and FAQ", () => {
   it("answers the changes FAQ with the promise and no placeholder", () => {
     const item = items.find((i) => i.id === "changes");
     expect(item?.answer).toContain(copy.UPDATE_PROMISE);
-    expect(item?.placeholder).toBeUndefined();
+    expect(isPlaceholder(item?.answer ?? "")).toBe(false);
   });
   it("links the courses FAQ to the request band", () => {
     const item = items.find((i) => i.id === "which-courses");
@@ -118,7 +122,7 @@ describe("review cuts", () => {
   it("states the specs line from the book facts", () => {
     expect(copy.WHY_A_BOOK.specs).toContain(BOOK_FACTS.size);
     expect(copy.WHY_A_BOOK.specs).toContain(`${BOOK_FACTS.pages} pages`);
-    expect(copy.WHY_A_BOOK.specs).toContain("[Paper and cover.]");
+    expect(copy.WHY_A_BOOK.specs).not.toContain("[");
   });
   it("gives the page description its own wording", () => {
     expect(copy.PAGE.description).not.toBe(copy.HERO.subhead);
@@ -132,5 +136,32 @@ describe("review cuts", () => {
   });
   it("ends the figure caption on one spread per hole", () => {
     expect(copy.HERO.figcaption.endsWith("One spread per hole.")).toBe(true);
+  });
+});
+
+describe("no placeholder shown to buyers", () => {
+  const read = (rel: string) => readFileSync(path.join(process.cwd(), rel), "utf8");
+  it("hides a FAQ item whose answer is a placeholder", () => {
+    const visible = copy.visibleFaqItems();
+    expect(visible.some((i) => i.id === "shipping")).toBe(false);
+    expect(visible.some((i) => isPlaceholder(i.answer))).toBe(false);
+    expect(visible.length).toBe(copy.FAQ.items.length - 1);
+  });
+  it("leaves no bracketed text in copy except the hidden shipping answer", () => {
+    const hidden = copy.FAQ.items.filter((i) => isPlaceholder(i.answer)).map((i) => i.answer);
+    const bracketed = all.filter((t) => /\[[^\]]*\]/.test(t));
+    expect(bracketed.sort()).toEqual([...hidden].sort());
+  });
+  it("has no photo placeholder caption", () => {
+    expect("photoPlaceholder" in copy.WHY_A_BOOK).toBe(false);
+    expect(read("src/app/book/_components/WhyABook.tsx")).not.toContain("figcaption");
+  });
+  it("renders the FAQ and the structured data from the visible items", () => {
+    expect(read("src/app/book/_components/Faq.tsx")).toContain("visibleFaqItems()");
+    expect(read("src/app/book/layout.tsx")).toContain("visibleFaqItems()");
+  });
+  it("hides the buy button and the developer note while the buy link is a placeholder", () => {
+    expect(read("src/app/book/_components/ui.tsx")).toMatch(/if \(shop\.isBuyUrlPlaceholder\) return null/);
+    expect(read("src/app/book/_components/Hero.tsx")).not.toContain("NEXT_PUBLIC_BOOK_BUY_URL");
   });
 });

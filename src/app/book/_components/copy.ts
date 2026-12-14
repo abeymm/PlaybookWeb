@@ -4,13 +4,14 @@
  * Source of truth: Marketing/Shopify/book-how-it-works-2026-10-27.md (paste-ready copy), with the
  * structure per Marketing/Shopify/book-page-review-2026-10-27.md (ten sections, two card grids).
  * Wording per Marketing/Shopify/book-page-storybrand-2026-10-27.md (StoryBrand pass).
- * Bracketed text such as "[YOUR PRICE]" is an owner placeholder and stays visible until it is
- * filled in.
+ * Bracketed text such as "[YOUR PRICE]" is an owner placeholder. It stays in copy for developers
+ * and is never shown to buyers (see isPlaceholder and visibleFaqItems).
  *
  * Rules the copy keeps: no data-source or method names, no competitor names, no score promises,
  * no course counts, and the app has one section (APP, the companion-app band after WHY_THIS_BOOK).
  */
 import { BOOK_FACTS, type PackTier } from "@/lib/book/catalog";
+import { isPlaceholder } from "@/lib/book/placeholder";
 
 export const PAGE = {
   title: "The course book: play your bucket-list course like a local",
@@ -74,9 +75,8 @@ export const WHY_A_BOOK = {
     "A glance at a page in the back pocket: no screen, no battery, nothing to unlock, at home in any event.",
     "A printed book for one course is worth keeping after the round.",
   ],
-  specs: `${BOOK_FACTS.size}, ${BOOK_FACTS.pages} pages, one spread per hole, nothing on a page smaller than ${BOOK_FACTS.minType}. [Paper and cover.]`,
+  specs: `${BOOK_FACTS.size}, ${BOOK_FACTS.pages} pages, one spread per hole, nothing on a page smaller than ${BOOK_FACTS.minType}.`,
   coverAlt: `The book's cover: Aim for your miss, not a miracle. TPC Scottsdale PGA Stadium, ${BOOK_FACTS.editionYear} edition, Blue/White tee`,
-  photoPlaceholder: "[Product photo: the book in a back pocket]",
 };
 
 export const WHY_THIS_BOOK = {
@@ -162,7 +162,6 @@ export const APP = {
     { title: "Play-it-like distance", body: "The compensated number for the shot in front of you, conditions worked in." },
     { title: "Shots recorded as you walk", body: "Then a round review with every shot on the map and your stats." },
     { title: "A bag that learns", body: "Real rounds refine each club's distance and dispersion." },
-    { title: "On your wrist", body: "Front, centre and back distances and a live scorecard on Apple Watch." },
   ],
   link: "See the app",
   href: "/get",
@@ -184,8 +183,6 @@ export type FaqItem = {
   id: string;
   question: string;
   answer: string;
-  /** Owner placeholder inside the answer: kept out of the FAQ structured data. */
-  placeholder?: boolean;
   /** Rendered under the answer; not part of the structured data. */
   link?: { label: string; href: string };
 };
@@ -225,10 +222,14 @@ export const FAQ = {
       id: "shipping",
       question: "Shipping and returns",
       answer: "[Owner: Ships from PLACE in N days. Not what you expected? Send it back within N days.]",
-      placeholder: true,
     },
   ] satisfies FaqItem[],
 };
+
+/** FAQ items a buyer may see: an item whose answer is still an owner placeholder is hidden. */
+export function visibleFaqItems(): readonly FaqItem[] {
+  return FAQ.items.filter((item) => !isPlaceholder(item.answer));
+}
 
 export const REQUEST_FORM = {
   headline: "Don't see your course?",

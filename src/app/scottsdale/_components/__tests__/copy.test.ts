@@ -2,7 +2,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
 import * as copy from "../copy";
-import { APP_PLAYBOOKS, EVENT_FACTS, isPlaceholder, isProtectedPlaybookLink } from "@/lib/book/scottsdale";
+import { APP_PLAYBOOKS, EVENT_FACTS, isProtectedPlaybookLink } from "@/lib/book/scottsdale";
+import { isPlaceholder } from "@/lib/book/placeholder";
 
 function collectStrings(value: unknown, out: string[] = []): string[] {
   if (typeof value === "string") out.push(value);
@@ -291,14 +292,6 @@ describe("struck-through store price", () => {
 });
 
 describe("no placeholder shown to buyers", () => {
-  it("isPlaceholder is true only for a whole [bracketed] string", () => {
-    expect(isPlaceholder("[Registration hours]")).toBe(true);
-    expect(isPlaceholder("  [x]  ")).toBe(true);
-    expect(isPlaceholder("Pre-order [soon]")).toBe(false);
-    expect(isPlaceholder("[open")).toBe(false);
-    expect(isPlaceholder("open]")).toBe(false);
-    expect(isPlaceholder("")).toBe(false);
-  });
   it("keeps the hours placeholder in copy so the missing fact stays visible to developers", () => {
     expect(isPlaceholder(copy.PRICING.hoursPlaceholder)).toBe(true);
   });

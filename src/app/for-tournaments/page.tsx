@@ -21,7 +21,6 @@ const playerGets = [
   "Hole-by-hole strategy with distances",
   "Hazard and miss zones, color-coded",
   "Wind compensation chart",
-  "A scorecard worth keeping",
   "Your tournament and course branding",
 ];
 
@@ -38,10 +37,8 @@ const funding = [
 ];
 
 const artStyles = [
-  { name: "Watercolor", image: "/images/print/samples/waterColor.jpeg" },
-  { name: "Pencil Sketch", image: "/images/print/samples/colorPencil.jpeg" },
-  { name: "Neon", image: "/images/print/samples/futuristic.jpeg" },
-  { name: "Oil", image: "/images/print/samples/fun3D.jpeg" },
+  { name: "Classic", description: "A drawn map of each hole.", image: "/book/classic-map-page.webp" },
+  { name: "Aerial", description: "A photo map of each hole.", image: "/book/hero-map-page.webp" },
 ];
 
 export default function TournamentsPage() {
@@ -82,9 +79,6 @@ export default function TournamentsPage() {
                 Request a Quote
                 <ArrowRightIcon className="h-4 w-4" />
               </a>
-              <Link href="/images/print/samples/SampleYardage.pdf" target="_blank" rel="noopener noreferrer" className="flex h-12 items-center rounded-lg border px-8 text-base font-medium" style={{ borderColor: "rgba(245,197,24,0.5)", color: CREAM }}>
-                See a sample
-              </Link>
             </div>
             <p className="mt-12 font-display text-lg italic" style={{ color: "rgba(245,241,230,0.65)" }}>Plan it. Play it. Keep it.</p>
           </BlurFade>
@@ -126,14 +120,15 @@ export default function TournamentsPage() {
             </div>
           </BlurFade>
           <BlurFade delay={0.2}>
-            <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mx-auto mt-12 grid max-w-3xl gap-6 sm:grid-cols-2">
               {artStyles.map((style) => (
                 <div key={style.name} className="overflow-hidden rounded-xl shadow-sm" style={{ backgroundColor: WHITE, border: `1px solid ${RULE}` }}>
                   <div className="relative aspect-[4/5] overflow-hidden">
-                    <Image src={style.image} alt={`${style.name} hole art`} width={400} height={600} className="h-full w-full object-cover object-top" />
+                    <Image src={style.image} alt={`${style.name} hole map`} width={400} height={600} className="h-full w-full object-cover object-top" />
                   </div>
                   <div className="p-4 text-center">
                     <h3 className="text-base" style={{ color: GREEN }}>{style.name}</h3>
+                    <p className="mt-1 text-sm" style={{ color: INK_SOFT }}>{style.description}</p>
                   </div>
                 </div>
               ))}
@@ -201,7 +196,7 @@ export default function TournamentsPage() {
           </BlurFade>
           <BlurFade delay={0.3}>
             <p className="mt-10 text-sm" style={{ color: INK_SOFT }}>
-              Pocket-sized for easy use on the course. Minimum 50 books — usually one per player, plus spares for sponsors and staff.
+              Pocket-sized for easy use on the course. Minimum 100 books. Usually one per player, plus spares for staff.
             </p>
           </BlurFade>
         </div>

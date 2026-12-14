@@ -34,7 +34,7 @@ const homeFaqs = [
   {
     question: "What is Golf Playbook?",
     answer:
-      "Golf Playbook is a strategy GPS app for golfers. It builds a personal playbook for every hole — color-coded risk zones, AI caddie, weather-compensated dispersion, aim lines for draws and fades — so you know exactly where to aim before you swing.",
+      "Golf Playbook is a strategy GPS app for golfers. It builds a personal playbook for every hole: color-coded risk zones, caddie advice, weather-compensated dispersion and aim lines for draws and fades. You know where to aim before you swing.",
   },
   {
     question: "Is Golf Playbook free?",
@@ -44,7 +44,7 @@ const homeFaqs = [
   {
     question: "Which courses does Golf Playbook cover?",
     answer:
-      "Roughly the top half of US courses by play volume are mapped today. You can request a course from inside the app if yours isn't yet supported.",
+      "Golf Playbook covers US courses. Your course is not there? Ask for it in the app.",
   },
   {
     question: "Does Golf Playbook work offline?",
@@ -52,9 +52,9 @@ const homeFaqs = [
       "Yes. Once your playbook is downloaded, it works without a network connection during the round.",
   },
   {
-    question: "How is Golf Playbook different from Arccos or 18Birdies?",
+    question: "How is Golf Playbook different from other golf apps?",
     answer:
-      "Arccos and 18Birdies are primarily shot trackers focused on post-round stats. Golf Playbook is built for pre-round strategy: color-coded risk zones, weather-compensated dispersion, aim lines, and printable yardage books are included on every hole.",
+      "Golf Playbook plans the shot before you hit it. It shows where to aim and where to miss.",
   },
   {
     question: "I'm a golf parent / coach — is this for me?",
@@ -68,25 +68,25 @@ const HOME_FAQ_JSONLD = JSON.stringify(faqSchema(homeFaqs));
 const testimonials = [
   {
     name: "MLB freak",
-    quote: "Great tool to plan your round. Particularly for competitive golf. Looking forward to using this through the tour season.",
+    quote: "Great tool to take the time and plan your round of golf. Particularly for competitive golf.",
   },
   {
     name: "Willow02",
-    quote: "Phenomenal alternative to other paid apps or spending lots of time doing it yourself in Google Earth. Truly helpful for pre-round decision making.",
+    quote: "The app runs very smoothly and is truly very helpful for pre-round decision making.",
   },
   {
     name: "ECboy",
-    quote: "Super cool and gives so much insight into each hole you're playing!",
+    quote: "This app is super cool and gives so much insight into each hole you’re playing!",
   },
   {
     name: "Jeff$2",
-    quote: "Being able to turn off compensations during tournaments is nice. Very eager to use this in practice rounds to think through my shots.",
+    quote: "I’m very eager to use this app in practice rounds to help think through my shots. ... Being able to turn off compensations during tournaments is nice, and then have them turned on during practice.",
   },
 ];
 
 const benefits = [
   "Unlimited playbooks",
-  "AI Caddie",
+  "Caddie advice",
   "Works offline",
   "Risk zones on every hole",
 ];
@@ -222,7 +222,7 @@ export default function Home() {
             <div className="mt-12 flex flex-wrap items-center justify-center gap-6 text-sm text-muted-foreground md:gap-8">
               <div className="flex items-center gap-2">
                 <TargetIcon className="h-4 w-4 text-primary" />
-                <span>~9,000 US courses</span>
+                <span>Built for US courses</span>
               </div>
               <Separator orientation="vertical" className="hidden h-4 md:block" />
               <div className="flex items-center gap-2">
@@ -271,7 +271,7 @@ export default function Home() {
                   </div>
                   <h3 className="text-2xl font-bold">See danger instantly</h3>
                   <p className="mt-2 text-muted-foreground">
-                    Red, amber, green zones show where trouble lurks. ~7,000 US courses get a full distance + risk-based strategy. Another ~2,000 get a distance-only strategy.
+                    Red, amber and green zones show where the trouble is on each hole.
                   </p>
                 </div>
                 {/* TODO(assets): Replace with dedicated amateur-aim vs smart-aim images when available */}
@@ -287,18 +287,6 @@ export default function Home() {
                   />
                 </div>
               </div>
-            </div>
-          </BlurFade>
-
-          <BlurFade delay={0.3}>
-            <div className="mt-8 text-center">
-              <Link
-                href="/compare"
-                className="inline-flex items-center gap-2 text-base font-semibold text-foreground underline underline-offset-4 decoration-primary/40 transition-colors hover:decoration-primary md:text-lg"
-              >
-                How we stack up against Arccos, 18Birdies, and Grint
-                <ArrowRightIcon className="h-3.5 w-3.5" />
-              </Link>
             </div>
           </BlurFade>
         </div>
@@ -382,7 +370,8 @@ export default function Home() {
                     </div>
                     <p className="mt-4 text-sm leading-relaxed">&ldquo;{testimonial.quote}&rdquo;</p>
                     <div className="mt-4">
-                      <span className="font-medium">— {testimonial.name}</span>
+                      <span className="font-medium">{testimonial.name}</span>
+                      <span className="ml-1 text-xs text-muted-foreground">App Store review</span>
                     </div>
                   </CardContent>
                 </Card>
