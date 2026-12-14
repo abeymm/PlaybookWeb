@@ -3,9 +3,10 @@
 // PipelineBoard — /local/pipeline: a run board with Stop and Resume. Runs list every 5 s; the board every 2 s while
 // a run is live (else 10 s). Both keep the last good data when a poll fails.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { EmptyState } from "@/app/admin/_components/states";
+import { setOpenRun } from "@/lib/localflow/pipeline/openRun";
 import { fastUntilFor, pickDefaultRun, pollMs, RESUME_FAST_MS } from "@/lib/localflow/pipeline/format";
 import type { BoardResponse, ControlAction, RunsResponse } from "@/lib/localflow/pipeline/types";
 import CounterStrip from "./CounterStrip";
@@ -44,6 +45,11 @@ export default function PipelineBoard() {
   const runs = runsPoll.data?.runs ?? null;
   const uploadReady = runsPoll.data?.uploadReady === true;
   const selected = runs ? pickDefaultRun(runs, params.get("run")) : null;
+  // Layout effect: the header link must update before the browser paints after a run switch.
+  useLayoutEffect(() => {
+    setOpenRun(selected);
+    return () => setOpenRun(null);
+  }, [selected]);
   const boardUrl = selected ? `/local/api/pipeline/board?run=${encodeURIComponent(selected)}` : null;
   const fastUntil = useRef<{ run: string; until: number } | null>(null);
   const selectedRef = useRef<string | null>(null);
