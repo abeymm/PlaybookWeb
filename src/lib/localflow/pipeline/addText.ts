@@ -1,6 +1,6 @@
 // addText.ts — pure and client-safe (no node, no config imports): the plain sentences and input checks of the "Add courses" dialog.
 
-import type { AddedCourse, AddResponse, NotAddedCourse } from "./types";
+import type { AddedCourse, AddResponse, BulkResponse, NotAddedCourse } from "./types";
 
 export const MAX_PICK = 10;
 export const UP_TO = "Up to 10 at a time.";
@@ -21,6 +21,15 @@ export function queryProblem(q: string): string | null {
 
 /** A sentence when the state is given and is not two capital letters; "" means no state. */
 export const stateProblem = (s: string): string | null => (s === "" || /^[A-Z]{2}$/.test(s) ? null : "The state is two capital letters, like NV.");
+
+export const FILTER_NEEDED = "Type a name or choose a state.";
+
+/** A sentence when the name and state together are not allowed: a state alone is enough, a non-empty name follows `queryProblem`. */
+export function filterProblem(query: string | undefined, state: string | undefined): string | null {
+  const stateBad = state !== undefined && !/^[A-Z]{2}$/.test(state) ? "The state is two capital letters, like NV." : null;
+  if ((query ?? "").trim() === "") return state === undefined ? FILTER_NEEDED : stateBad;
+  return queryProblem(query ?? "") ?? stateBad;
+}
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -61,4 +70,39 @@ export const addedRowText = (c: AddedCourse): string => `${c.name ?? "Name not k
 export function resultLines(r: AddResponse, names: ReadonlyMap<string, string | null>): ResultLine[] {
   const plain = (text: string | null): ResultLine[] => (text === null ? [] : [{ text, small: null }]);
   return [...plain(addedLine(r.added.length)), ...plain(alreadyLine(r.already)), ...notAddedRows(r.notAdded, names), ...(r.added.length > 0 ? plain(USE_RUN_LIST) : [])];
+}
+
+// ---- bulk add -------------------------------------------------------------------------------------
+
+export const ADD_ALL_LABEL = "Add all that match…";
+export const BULK_WAIT_TEXT = "Checking the matching courses… this takes about 10 seconds.";
+
+const courses = (n: number): string => plural(n, "course", "courses");
+
+/** The lines of the preview panel (matches the tool's 500 cap). The confirm button and the sample list are drawn by the dialog. */
+export function bulkPreviewLines(p: BulkResponse): string[] {
+  return [
+    p.matched === 1 ? "1 course matches." : `${p.matched} courses match.`,
+    ...(p.already > 0 ? [`${p.already} already in the list.`] : []),
+    ...(p.cannotRun > 0 ? [`${p.cannotRun} cannot run yet.`] : []),
+    p.add === 0 ? "Nothing to add." : `This adds ${courses(p.add)}.`,
+    ...(p.remaining > 0 ? [`At most 500 are added at a time. ${p.remaining} more will remain; use ${ADD_ALL_LABEL} again for them.`] : []),
+  ];
+}
+
+/** "and X more" under the sample, only when the sample is shorter than what will be added. */
+export const sampleMoreLine = (add: number, shown: number): string | null => (add > shown ? `and ${add - shown} more` : null);
+
+/** A sample course as one text: name, then the place after a dash. Never a key. */
+export const sampleRowText = (c: { name: string | null; place: string | null }): string => `${c.name ?? "Name not known"}${c.place ? ` — ${c.place}` : ""}`;
+
+/** The lines of the bulk result, in order. "Use Run the list…" only when something was added. */
+export function bulkResultLines(r: BulkResponse): string[] {
+  return [
+    addedLine(r.add),
+    ...(r.already > 0 ? [`Already in the list: ${r.already}.`] : []),
+    ...(r.cannotRun > 0 ? [`Not added (cannot run yet): ${r.cannotRun}.`] : []),
+    ...(r.remaining > 0 ? [`${r.remaining} more match this filter. Add again for them.`] : []),
+    ...(r.add > 0 ? [USE_RUN_LIST] : []),
+  ];
 }

@@ -288,8 +288,10 @@ export interface ControlError extends ApiError {
 
 /** Body of POST /local/api/pipeline/worklist. */
 export type WorklistRequest =
-  | { run: RunId; action: "search"; query: string; state?: string }
-  | { run: RunId; action: "add"; keys: string[] };
+  | { run: RunId; action: "search"; query?: string; state?: string }
+  | { run: RunId; action: "add"; keys: string[] }
+  | { run: RunId; action: "bulkPlan"; query?: string; state?: string }
+  | { run: RunId; action: "bulkAdd"; query?: string; state?: string; confirm: string };
 
 /** One course found by name. No vendor id. */
 export interface SearchCourse {
@@ -331,6 +333,24 @@ export interface AddResponse {
   added: AddedCourse[];
   already: number;
   notAdded: NotAddedCourse[];
+}
+
+/**
+ * Answer of action "bulkPlan" (dryRun true, nothing written) and "bulkAdd" (dryRun false: `add` = courses added, `remaining` = still matching).
+ * `matched` = `already` + `cannotRun` + `add` + `remaining`. `confirm` is a SHA-256 over the course keys to be added (no vendor id, not a file hash).
+ */
+export interface BulkResponse {
+  run: RunId;
+  matched: number;
+  already: number;
+  cannotRun: number;
+  add: number;
+  remaining: number;
+  confirm: string;
+  /** At most 50 of the courses to add. */
+  sample: { key: string; name: string | null; place: string | null }[];
+  rows: number;
+  dryRun: boolean;
 }
 
 /** The one state of a course in a run. `notInThisStart`: in the work list, not in this start's list, no marker, no ledger row. */

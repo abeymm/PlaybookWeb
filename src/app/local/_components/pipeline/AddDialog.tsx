@@ -1,12 +1,13 @@
 "use client";
 
-// AddDialog — "Add courses": search the course database by name, tick up to 10, add them to the run's work list.
+// AddDialog — "Add courses": search the course database by name and/or state, tick up to 10 (or "Add all that match…", up to 500), add them to the run's work list.
 // The console only asks the Python work list tool (through the worklist route); it never writes the list itself.
 // Same look and focus rules as StartDialog: a fixed overlay, Esc and Cancel close it (not while adding), focus returns to the opener.
 
 import { useEffect, useId, useRef, useState } from "react";
-import { ADDING_TEXT, addedRowText, addLabel, DEGRADED_TEXT, flagsText, MAX_PICK, NO_COURSE_FOUND, queryProblem, resultLines, showingText, stateProblem, UP_TO } from "@/lib/localflow/pipeline/addText";
-import type { AddedCourse, AddResponse, SearchCourse, SearchResponse } from "@/lib/localflow/pipeline/types";
+import { ADD_ALL_LABEL, ADDING_TEXT, addedRowText, addLabel, BULK_WAIT_TEXT, DEGRADED_TEXT, filterProblem, flagsText, MAX_PICK, NO_COURSE_FOUND, resultLines, showingText, UP_TO } from "@/lib/localflow/pipeline/addText";
+import type { AddedCourse, AddResponse, BulkResponse, SearchCourse, SearchResponse } from "@/lib/localflow/pipeline/types";
+import { BulkPreview, BulkResult } from "./BulkPanel";
 import { postWorklistBody } from "./controlApi";
 import type { ControlFailure } from "./RunControlBar";
 
@@ -77,7 +78,11 @@ export default function AddDialog({ runId, onAdded, onClose }: { runId: string; 
   const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState<AddResponse | null>(null);
-  const [failure, setFailure] = useState<{ what: "search" | "add"; f: ControlFailure } | null>(null);
+  const [failure, setFailure] = useState<{ what: "search" | "add" | "bulk"; f: ControlFailure } | null>(null);
+  // The filter the shown search used (the inputs may be edited after it), the bulk preview step and the bulk result.
+  const [shown, setShown] = useState<{ query?: string; state?: string } | null>(null);
+  const [bulk, setBulk] = useState<"checking" | "adding" | BulkResponse | null>(null);
+  const [bulkResult, setBulkResult] = useState<BulkResponse | null>(null);
   useEffect(() => {
     closeRef.current = onClose;
   });
@@ -108,14 +113,16 @@ export default function AddDialog({ runId, onAdded, onClose }: { runId: string; 
     };
   }, []);
 
-  const problem = queryProblem(query) ?? stateProblem(state);
+  const filter = { ...(query.trim() === "" ? {} : { query: query.trim() }), ...(state === "" ? {} : { state }) };
+  const problem = filterProblem(filter.query, filter.state);
   const search = async () => {
-    if (problem !== null || searching || adding) return;
+    if (problem !== null || searching || adding || bulk !== null) return;
     setSearching(true);
     setFailure(null);
-    const r = await postWorklistBody({ run: runId, action: "search", query: query.trim(), ...(state === "" ? {} : { state }) });
+    const r = await postWorklistBody({ run: runId, action: "search", ...filter });
     setSearching(false);
     if (!r.ok) return setFailure({ what: "search", f: r.failure });
+    setShown(filter);
     setFound(r.body as SearchResponse);
     setTicked(new Set()); // a new search clears the ticks
     setFull(false);
@@ -129,8 +136,42 @@ export default function AddDialog({ runId, onAdded, onClose }: { runId: string; 
     const r = await postWorklistBody({ run: runId, action: "add", keys: [...ticked] });
     addingRef.current = false;
     setAdding(false);
-    if (!r.ok) return setFailure({ what: "add", f: r.failure });
+    if (!r.ok) {
+      onAdded(); // a failed add may still have written: refetch the board
+      return setFailure({ what: "add", f: r.failure });
+    }
     setResult(r.body as AddResponse);
+    onAdded();
+  };
+
+  const planBulk = async () => {
+    if (shown === null || addingRef.current) return;
+    addingRef.current = true;
+    setBulk("checking");
+    setFailure(null);
+    const r = await postWorklistBody({ run: runId, action: "bulkPlan", ...shown });
+    addingRef.current = false;
+    if (!r.ok) {
+      setBulk(null);
+      return setFailure({ what: "bulk", f: r.failure });
+    }
+    setBulk(r.body as BulkResponse);
+  };
+
+  const addBulk = async () => {
+    if (shown === null || typeof bulk !== "object" || bulk === null || addingRef.current) return;
+    addingRef.current = true;
+    const { confirm } = bulk;
+    setBulk("adding");
+    setFailure(null);
+    const r = await postWorklistBody({ run: runId, action: "bulkAdd", ...shown, confirm });
+    addingRef.current = false;
+    setBulk(null);
+    if (!r.ok) {
+      onAdded(); // a failed add may still have written: refetch the board
+      return setFailure({ what: "bulk", f: r.failure });
+    }
+    setBulkResult(r.body as BulkResponse);
     onAdded();
   };
 
@@ -143,19 +184,22 @@ export default function AddDialog({ runId, onAdded, onClose }: { runId: string; 
   };
 
   const cut = found ? showingText(found.courses.length, found.total) : null;
-  const busy = searching || adding;
+  const working = adding || bulk === "checking" || bulk === "adding";
+  const busy = searching || working;
+  const preview = typeof bulk === "object" && bulk !== null ? bulk : null;
+  const listShown = result === null && bulkResult === null && preview === null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2">
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex max-h-full w-[calc(100vw-1rem)] max-w-md min-w-0 flex-col gap-3 overflow-y-auto rounded border border-border bg-card p-4 text-sm shadow-lg">
         <h2 id={titleId} className="text-base font-semibold">Add courses</h2>
-        {result === null && (
+        {result === null && bulkResult === null && preview === null && (
           <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void search(); }}>
-            <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} disabled={adding} placeholder="Club, course or city" aria-label="Club, course or city" className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1" />
-            <input value={state} onChange={(e) => setState(e.target.value.toUpperCase().slice(0, 2))} disabled={adding} placeholder="State" aria-label="State (optional)" className="w-16 rounded border border-border bg-background px-2 py-1" />
+            <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} disabled={working} placeholder="Club, course or city" aria-label="Club, course or city" className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1" />
+            <input value={state} onChange={(e) => setState(e.target.value.toUpperCase().slice(0, 2))} disabled={working} placeholder="State" aria-label="State (optional)" className="w-16 rounded border border-border bg-background px-2 py-1" />
             <button type="submit" disabled={problem !== null || busy} className="rounded border border-border px-3 py-1 disabled:opacity-60">{searching ? "Searching…" : "Search"}</button>
           </form>
         )}
-        {result === null && found && (
+        {listShown && found && (
           <>
             {found.courses.length === 0 && <p>{NO_COURSE_FOUND}</p>}
             {found.courses.length > 0 && (
@@ -165,16 +209,20 @@ export default function AddDialog({ runId, onAdded, onClose }: { runId: string; 
             )}
             {cut && <p className="text-xs text-muted-foreground">{cut}</p>}
             {full && <p className="text-xs text-amber-700 dark:text-amber-300">{UP_TO}</p>}
+            {found.total > 0 && <button type="button" disabled={busy} onClick={() => void planBulk()} className="self-start rounded border border-border px-3 py-1 disabled:opacity-60">{ADD_ALL_LABEL}</button>}
           </>
         )}
-        {adding && <p className="text-muted-foreground">{ADDING_TEXT}</p>}
+        {bulk === "checking" && <p className="text-muted-foreground">{BULK_WAIT_TEXT}</p>}
+        {(adding || bulk === "adding") && <p className="text-muted-foreground">{ADDING_TEXT}</p>}
+        {preview && <BulkPreview p={preview} disabled={working} onAdd={() => void addBulk()} onBack={() => setBulk(null)} />}
+        {bulkResult && <BulkResult r={bulkResult} />}
         {result && <Result r={result} names={new Map((found?.courses ?? []).map((c) => [c.key, c.name]))} />}
         {failure && <ErrorBox failure={failure.f} />}
         <div className="flex flex-wrap justify-end gap-2">
-          {result === null && <button type="button" disabled={adding} onClick={onClose} className="rounded border border-border px-3 py-1 disabled:opacity-60">Cancel</button>}
-          {failure && <button type="button" disabled={busy} onClick={() => void (failure.what === "search" ? search() : add())} className="rounded border border-border px-3 py-1 disabled:opacity-60">Try again</button>}
-          {result === null && <button type="button" disabled={ticked.size === 0 || adding} onClick={() => void add()} className="rounded border border-border px-3 py-1 disabled:opacity-60">{addLabel(ticked.size)}</button>}
-          {result && <button type="button" onClick={onClose} className="rounded border border-border px-3 py-1">Done</button>}
+          {result === null && bulkResult === null && <button type="button" disabled={working} onClick={onClose} className="rounded border border-border px-3 py-1 disabled:opacity-60">Cancel</button>}
+          {failure && <button type="button" disabled={busy} onClick={() => void (failure.what === "search" ? search() : failure.what === "add" ? add() : setFailure(null))} className="rounded border border-border px-3 py-1 disabled:opacity-60">Try again</button>}
+          {listShown && <button type="button" disabled={ticked.size === 0 || working} onClick={() => void add()} className="rounded border border-border px-3 py-1 disabled:opacity-60">{addLabel(ticked.size)}</button>}
+          {(result || bulkResult) && <button type="button" onClick={onClose} className="rounded border border-border px-3 py-1">Done</button>}
         </div>
       </div>
     </div>

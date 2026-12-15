@@ -9,15 +9,16 @@ import { planEnv } from "./controlServer";
 import { blockerFor, forgetBlocker, toolFactsFor, type PlanRequest, type PlanResult } from "./controlFacts";
 import { listRuns, readRun, ctxOf, type ServerOpts } from "./server";
 import { isValidRunId } from "./paths";
-import type { AddResponse, SearchResponse } from "./types";
+import type { AddResponse, BulkResponse, SearchResponse } from "./types";
 import {
-  buildAddSpec, buildSearchSpec, ID_SECRET_SENTENCE, parseAddLine, parseSearchLine, refusalSentence, toAddResponse, toSearchResponse, validateKeys, validateSearch,
-  type SearchInput, type ToolPaths,
+  buildAddSpec, buildBulkSpec, buildSearchSpec, ID_SECRET_SENTENCE, parseAddLine, parseBulkLine, parseSearchLine, refusalSentence, toAddResponse, toBulkResponse, toSearchResponse,
+  validateFilter, validateKeys, validateSearch, type BulkInput, type SearchInput, type ToolPaths,
 } from "./worklistTool";
 
 type Refused = { ok: false; status: 400 | 404 | 409 | 500; error: string; detail: null };
 export type SearchOutcome = { ok: true; search: SearchResponse } | Refused;
 export type AddOutcome = { ok: true; add: AddResponse } | Refused;
+export type BulkOutcome = { ok: true; bulk: BulkResponse } | Refused;
 
 const SEARCH_TIMEOUT_MS = 20_000;
 const ADD_TIMEOUT_MS = 90_000;
@@ -28,6 +29,9 @@ const NO_RECORD = "This run has no record of its start, so the console cannot st
 const FAILED = "The work list tool failed.";
 const UNREADABLE = "The work list tool gave an answer the console cannot read.";
 const TOO_MUCH = "The work list tool printed too much output.";
+const ADD_TIMEOUT_TEXT = "Adding took longer than 90 seconds. Check the list before trying again.";
+const UNREADABLE_ADD = "The work list tool gave an answer the console cannot read. Check the list before trying again.";
+const PREVIEW_TIMEOUT_TEXT = "The preview took longer than 90 seconds.";
 const MAX_SEARCHES = 2;
 const SEARCH_BUSY = "A search is already running. Try again in a moment.";
 
@@ -158,11 +162,40 @@ export async function addCourses(root: string, id: string, keys: string[], opts?
   try {
     const res = await runTool(opts, ready.req(spec, ADD_TIMEOUT_MS));
     if (isRefused(res)) return res;
-    const failed = childFailure(res, "Adding took longer than 90 seconds. Check the list before trying again.");
+    const failed = childFailure(res, ADD_TIMEOUT_TEXT);
     if (failed) return failed;
     const line = parseAddLine(res.stdout);
     forgetBlocker(root, id);
-    return line === null ? refuse(500, "The work list tool gave an answer the console cannot read. Check the list before trying again.") : { ok: true, add: toAddResponse(id, line) };
+    return line === null ? refuse(500, UNREADABLE_ADD) : { ok: true, add: toAddResponse(id, line) };
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Bulk add by a filter (name and/or state), never by keys. "plan" is the preview (the tool writes nothing), "add" is the real add and needs the preview's `confirm`.
+ * Both modes take the per-list add lock (one preview or add per list at a time) and run the tool for up to 90 s.
+ */
+export async function bulkCourses(root: string, id: string, input: BulkInput, mode: "plan" | "add", opts?: ServerOpts): Promise<BulkOutcome> {
+  const bad = validateFilter(input.query, input.state);
+  if (bad !== null) return refuse(400, bad);
+  const ready = prepare(root, id, opts);
+  if ("ok" in ready) return ready;
+  const spec = buildBulkSpec(ready.checked, ready.paths, input, mode);
+  if (typeof spec === "string") return refuse(409, spec);
+  if (startInProgress(ready.paths.worklist)) return refuse(409, STARTING);
+  if (addInProgress(ready.paths.worklist)) return refuse(409, ADD_BUSY);
+  const release = beginAdd(ready.paths.worklist);
+  try {
+    const res = await runTool(opts, ready.req(spec, ADD_TIMEOUT_MS));
+    if (isRefused(res)) return res;
+    const failed = childFailure(res, mode === "plan" ? PREVIEW_TIMEOUT_TEXT : ADD_TIMEOUT_TEXT);
+    if (failed) return failed;
+    if (mode === "add") forgetBlocker(root, id);
+    const line = parseBulkLine(res.stdout, mode === "plan");
+    const unreadable = refuse(500, mode === "plan" ? UNREADABLE : UNREADABLE_ADD);
+    if (line === null || (mode === "add" && line.confirm !== input.confirm)) return unreadable;
+    return { ok: true, bulk: toBulkResponse(id, line) };
   } finally {
     release();
   }

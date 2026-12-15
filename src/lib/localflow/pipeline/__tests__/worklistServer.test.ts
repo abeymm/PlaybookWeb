@@ -4,8 +4,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { planRun, resumeRun, startRun, type PlanRequest, type PlanResult } from "../controlServer";
 import { loadBoard, resetPipelineCaches, type ServerOpts } from "../server";
-import { addCourses, runToolChild, searchCourses } from "../worklistServer";
-import { NO_TOOL, ID_SECRET_SENTENCE, CHANGED_SENTENCE, GENERIC_REFUSAL } from "../worklistTool";
+import { addCourses, bulkCourses, runToolChild, searchCourses } from "../worklistServer";
+import { NO_TOOL, ID_SECRET_SENTENCE, CHANGED_SENTENCE, GENERIC_REFUSAL, SELECTION_CHANGED_SENTENCE, BULK_OLD_SENTENCE } from "../worklistTool";
 import { NO_DB_DIR } from "../controlFacts";
 import { K1, K2, makeRun, tempRoot, runFileJson, ledgerRow, startTok } from "./helpers";
 
@@ -332,5 +332,147 @@ describe("runToolChild (the real runner, with a harmless node child)", () => {
   it("a program that cannot start gives code null, not a throw", async () => {
     const r = await runToolChild({ command: "/no/such/program", args: [], options: { cwd: process.cwd(), env: {}, timeoutMs: 1000, maxBuffer: 1000 } });
     expect(r.code).toBeNull();
+  });
+});
+
+describe("bulk add (preview and add)", () => {
+  const CONF = "d".repeat(64);
+  const bulkOut = (over: Record<string, unknown> = {}): string =>
+    JSON.stringify({ bulk: 1, matched: 5, already: 1, notRunnable: 1, add: 3, remaining: 0, confirm: CONF, sample: [{ key: K1, club: "Club A", course: "Links", city: "Reno", state: "NV" }], rows: 9, dryRun: true, namesWritten: false, ...over }) + "\n";
+  const plan = (o: ServerOpts = opts()) => bulkCourses(root, ID, { query: "links", state: "NV" }, "plan", o);
+  const real = (o: ServerOpts = opts(), confirm: string = CONF) => bulkCourses(root, ID, { query: "links", state: "NV", confirm }, "add", o);
+  const asAdd = (): string => bulkOut({ dryRun: false });
+  const everything = (r: unknown): string => JSON.stringify(r);
+
+  it("plan: argv has --dry-run and no --expect; env rules as add; answer has no hash of a file", async () => {
+    toolResult = async () => res({ stdout: bulkOut() });
+    const r = await plan();
+    expect(r).toEqual({ ok: true, bulk: { run: ID, matched: 5, already: 1, cannotRun: 1, add: 3, remaining: 0, confirm: CONF, rows: 9, dryRun: true, sample: [{ key: K1, name: "Club A · Links", place: "Reno, NV" }] } });
+    const c = calls[0];
+    expect(c.args).toEqual([
+      "-B", "-u", path.join(fs.realpathSync(base), "Train", "segformer_green", "golfapi_pipeline", "golfapi", "worklist_tool.py"), "add",
+      "--db-dir", fs.realpathSync(path.join(base, "db")), "--worklist", fs.realpathSync(wl), "--only-runnable", "--query", "links", "--state", "NV", "--max", "500", "--dry-run",
+    ]);
+    expect(c.args).not.toContain("--expect");
+    expect(c.options).toMatchObject({ timeoutMs: 90_000, maxBuffer: 1024 * 1024, cwd: fs.realpathSync(path.join(base, "Train")) });
+    const names = Object.keys(c.options.env);
+    expect(names.some((n) => n.startsWith("AWS_"))).toBe(false);
+    expect(names).not.toContain("MY_TOKEN");
+    expect(names).not.toContain("GOLFAPI_KEY");
+    expect(c.options.env.PLAYBOOK_ID_SECRET).toBe(SECRET);
+    expect(c.options.env.PYTHONDONTWRITEBYTECODE).toBe("1");
+    expect(everything(r)).not.toContain(SECRET);
+  });
+  it("add: argv has --expect <confirm>, forgets the blocker cache, answers the added counts", async () => {
+    toolResult = async () => res({ stdout: asAdd() });
+    const board = (): unknown => loadBoard(root, ID, opts());
+    board();
+    const r = await real();
+    expect(r).toMatchObject({ ok: true, bulk: { dryRun: false, add: 3, confirm: CONF } });
+    expect(calls[0].args.slice(-2)).toEqual(["--expect", CONF]);
+    expect(calls[0].args).not.toContain("--dry-run");
+    expect(calls[0].options.timeoutMs).toBe(90_000);
+    expect(board()).toMatchObject({ ok: true });
+  });
+  it("a state alone works", async () => {
+    toolResult = async () => res({ stdout: bulkOut() });
+    expect(await bulkCourses(root, ID, { state: "NV" }, "plan", opts())).toMatchObject({ ok: true });
+    expect(calls[0].args).not.toContain("--query");
+  });
+  it("bad input: 400 and the tool is not run", async () => {
+    expect(await bulkCourses(root, ID, {}, "plan", opts())).toMatchObject({ ok: false, status: 400, error: "Type a name or choose a state." });
+    expect(await bulkCourses(root, ID, { query: "--x" }, "plan", opts())).toMatchObject({ ok: false, status: 400 });
+    expect(await bulkCourses(root, ID, { state: "nv" }, "plan", opts())).toMatchObject({ ok: false, status: 400 });
+    expect(await bulkCourses(root, ID, { state: "NV", confirm: "x" }, "add", opts())).toMatchObject({ ok: false, error: "Open the preview again." });
+    expect(calls).toHaveLength(0);
+  });
+  it("refusals before the tool: not listed, no tool, no secret, own columns", async () => {
+    expect(await bulkCourses(root, "grp/none", { state: "NV" }, "plan", opts())).toMatchObject({ ok: false, status: 404 });
+    loadSecret.mockReturnValue(null);
+    expect(await plan()).toMatchObject({ ok: false, status: 409, error: ID_SECRET_SENTENCE });
+    loadSecret.mockReturnValue(SECRET);
+    setup({}, true, (o, l, d) => ["--out-root", o, "--worklist", l, "--db-dir", d, "--id-col", "x"]);
+    expect(await plan()).toMatchObject({ ok: false, status: 409, error: "This run uses its own column names. Add courses from the terminal." });
+    setup({}, false);
+    expect(await plan()).toMatchObject({ ok: false, status: 409, error: NO_TOOL });
+    expect(calls).toHaveLength(0);
+  });
+  it("a second call is refused while one runs (plan or add), search is not; the lock is released", async () => {
+    let release: (r: PlanResult) => void = () => undefined;
+    toolResult = (req) => (req.args.includes("--only-runnable") ? new Promise<PlanResult>((r) => { release = r; }) : Promise.resolve(res({ stdout: searchOut() })));
+    const first = plan();
+    await Promise.resolve();
+    expect(await plan()).toMatchObject({ ok: false, status: 409, error: "Courses are already being added to this list." });
+    expect(await real()).toMatchObject({ ok: false, status: 409, error: "Courses are already being added to this list." });
+    expect(await add()).toMatchObject({ ok: false, status: 409, error: "Courses are already being added to this list." });
+    expect(await search()).toMatchObject({ ok: true });
+    release(res({ stdout: bulkOut() }));
+    expect(await first).toMatchObject({ ok: true });
+    toolResult = async () => res({ stdout: bulkOut() });
+    expect(await plan()).toMatchObject({ ok: true });
+  });
+  it("refused while a start is in progress, in both modes", async () => {
+    const { beginStart } = await import("../listLocks");
+    const done = beginStart(fs.realpathSync(wl));
+    try {
+      expect(await plan()).toMatchObject({ ok: false, status: 409, error: STARTING });
+      expect(await real()).toMatchObject({ ok: false, status: 409, error: STARTING });
+      expect(calls).toHaveLength(0);
+    } finally {
+      done();
+    }
+  });
+  it("an add in progress blocks Start and Resume (both modes take the lock)", async () => {
+    let release: (r: PlanResult) => void = () => undefined;
+    toolResult = () => new Promise<PlanResult>((r) => { release = r; });
+    const first = plan();
+    await Promise.resolve();
+    expect(await resumeRun(root, ID, opts())).toMatchObject({ ok: false, status: 409, error: NOT_ADDING });
+    release(res({ stdout: bulkOut() }));
+    await first;
+  });
+  it("the real add: a confirm in the answer that differs is unreadable (the add may have happened)", async () => {
+    toolResult = async () => res({ stdout: bulkOut({ dryRun: false, confirm: "e".repeat(64) }) });
+    const r = await real();
+    expect(r).toMatchObject({ ok: false, status: 500, error: expect.stringMatching(/cannot read.*Check the list before trying again/) });
+    expect(everything(r)).not.toContain("e".repeat(64));
+  });
+  it("answers that are not the expected mode are unreadable", async () => {
+    toolResult = async () => res({ stdout: bulkOut({ dryRun: false }) });
+    expect(await plan()).toMatchObject({ ok: false, status: 500, error: expect.stringContaining("cannot read") });
+    toolResult = async () => res({ stdout: bulkOut({ dryRun: true }) });
+    expect(await real()).toMatchObject({ ok: false, status: 500, error: expect.stringContaining("Check the list") });
+  });
+  it("refusals map to fixed sentences; unknown text is never passed on", async () => {
+    toolResult = async () => res({ code: 2, stderr: "worklist_tool refused: selection changed since the preview (nothing written)\n" });
+    expect(await real()).toMatchObject({ ok: false, status: 409, error: SELECTION_CHANGED_SENTENCE, detail: null });
+    toolResult = async () => res({ code: 2, stderr: "worklist_tool refused: the following arguments are required: --key\n" });
+    expect(await plan()).toMatchObject({ ok: false, status: 409, error: BULK_OLD_SENTENCE });
+    toolResult = async () => res({ code: 2, stderr: `worklist_tool refused: odd ${MARK} ${wl} ${SECRET}\n` });
+    const r = await plan();
+    expect(r).toMatchObject({ ok: false, status: 409, error: GENERIC_REFUSAL });
+    for (const bad of [MARK, SECRET, base]) expect(everything(r)).not.toContain(bad);
+  });
+  it("timeouts use their own sentences", async () => {
+    toolResult = async () => res({ timedOut: true, code: null });
+    expect(await plan()).toMatchObject({ ok: false, status: 500, error: "The preview took longer than 90 seconds." });
+    expect(await real()).toMatchObject({ ok: false, status: 500, error: "Adding took longer than 90 seconds. Check the list before trying again." });
+  });
+  it("other failures are 500 with fixed sentences, and the lock is released after each", async () => {
+    const cases: (() => Promise<PlanResult>)[] = [
+      async () => res({ overflow: true, code: null }), async () => res({ code: 1, stderr: `Traceback ${MARK}` }), async () => { throw new Error(MARK); }, async () => res({ stdout: "nonsense" }),
+    ];
+    for (const fn of cases) {
+      toolResult = fn;
+      const r = await plan();
+      expect(r).toMatchObject({ ok: false, status: 500 });
+      expect(everything(r)).not.toContain(MARK);
+    }
+    toolResult = async () => res({ stdout: bulkOut() });
+    expect(await plan()).toMatchObject({ ok: true });
+    toolResult = async () => { throw new Error("boom"); };
+    expect(await real()).toMatchObject({ ok: false, status: 500 });
+    toolResult = async () => res({ stdout: asAdd() });
+    expect(await real()).toMatchObject({ ok: true });
   });
 });

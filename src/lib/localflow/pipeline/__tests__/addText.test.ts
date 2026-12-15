@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { addLabel, addedLine, alreadyLine, addedRowText, flagsText, notAddedRows, queryProblem, resultLines, showingText, stateProblem, MAX_PICK, UP_TO, USE_RUN_LIST, ADDING_TEXT, NO_COURSE_FOUND, DEGRADED_TEXT } from "../addText";
-import type { AddResponse } from "../types";
+import { ADD_ALL_LABEL, BULK_WAIT_TEXT, bulkPreviewLines, bulkResultLines, filterProblem, sampleMoreLine, sampleRowText, addLabel, addedLine, alreadyLine, addedRowText, flagsText, notAddedRows, queryProblem, resultLines, showingText, stateProblem, MAX_PICK, UP_TO, USE_RUN_LIST, ADDING_TEXT, NO_COURSE_FOUND, DEGRADED_TEXT } from "../addText";
+import type { AddResponse, BulkResponse } from "../types";
+import { MAX_BULK } from "../worklistTool";
 
 const K = "11111111-1111-4111-8111-111111111111";
 const res = (over: Partial<AddResponse> = {}): AddResponse => ({ run: "r", rows: 5, added: [], already: 0, notAdded: [], ...over });
@@ -78,5 +79,61 @@ describe("addText", () => {
     expect(stateProblem("")).toBeNull();
     expect(stateProblem("NV")).toBeNull();
     expect(stateProblem("nv")).toEqual(expect.any(String));
+  });
+});
+
+describe("bulk add texts", () => {
+  const bulk = (over: Partial<BulkResponse> = {}): BulkResponse => ({
+    run: "r", matched: 10, already: 2, cannotRun: 3, add: 4, remaining: 1, confirm: "c".repeat(64), sample: [], rows: 9, dryRun: true, ...over,
+  });
+  it("fixed sentences", () => {
+    expect(ADD_ALL_LABEL).toBe("Add all that match…");
+    expect(BULK_WAIT_TEXT).toBe("Checking the matching courses… this takes about 10 seconds.");
+    expect(MAX_BULK).toBe(500);
+  });
+  it("filterProblem: a state alone is enough; neither is a sentence; the name rule is unchanged", () => {
+    expect(filterProblem("", "NV")).toBeNull();
+    expect(filterProblem("", undefined)).toBe("Type a name or choose a state.");
+    expect(filterProblem("  ", undefined)).toBe("Type a name or choose a state.");
+    expect(filterProblem("a", "NV")).toBe(queryProblem("a"));
+    expect(filterProblem("ab", undefined)).toBeNull();
+    expect(filterProblem("ab", "nv")).toEqual(expect.any(String));
+  });
+  it("preview lines in order", () => {
+    expect(bulkPreviewLines(bulk())).toEqual([
+      "10 courses match.", "2 already in the list.", "3 cannot run yet.", "This adds 4 courses.",
+      "At most 500 are added at a time. 1 more will remain; use Add all that match… again for them.",
+    ]);
+  });
+  it("singular and zero cases", () => {
+    expect(bulkPreviewLines(bulk({ matched: 1, already: 0, cannotRun: 0, add: 1, remaining: 0 }))).toEqual(["1 course matches.", "This adds 1 course."]);
+    expect(bulkPreviewLines(bulk({ matched: 5, already: 5, cannotRun: 0, add: 0, remaining: 0 }))).toEqual(["5 courses match.", "5 already in the list.", "Nothing to add."]);
+    expect(bulkPreviewLines(bulk({ matched: 0, already: 0, cannotRun: 0, add: 0, remaining: 0 }))).toEqual(["0 courses match.", "Nothing to add."]);
+    expect(bulkPreviewLines(bulk({ matched: 2, already: 0, cannotRun: 1, add: 1, remaining: 0 }))).toEqual(["2 courses match.", "1 cannot run yet.", "This adds 1 course."]);
+    expect(bulkPreviewLines(bulk({ remaining: 2, add: 4 })).at(-1)).toContain("2 more will remain");
+  });
+  it("the confirm button label is the add label", () => {
+    expect(addLabel(1)).toBe("Add 1 course");
+    expect(addLabel(250)).toBe("Add 250 courses");
+  });
+  it("and X more", () => {
+    expect(sampleMoreLine(120, 50)).toBe("and 70 more");
+    expect(sampleMoreLine(50, 50)).toBeNull();
+    expect(sampleMoreLine(3, 3)).toBeNull();
+    expect(sampleMoreLine(0, 0)).toBeNull();
+  });
+  it("sample row text: name, then the place", () => {
+    expect(sampleRowText({ name: "N", place: "Reno, NV" })).toBe("N — Reno, NV");
+    expect(sampleRowText({ name: null, place: null })).toBe("Name not known");
+    expect(sampleRowText({ name: "N", place: null })).toBe("N");
+  });
+  it("result lines", () => {
+    const r = (o: Partial<BulkResponse>) => bulkResultLines(bulk({ dryRun: false, ...o }));
+    expect(r({ add: 4, already: 2, cannotRun: 3, remaining: 1 })).toEqual([
+      "Added 4.", "Already in the list: 2.", "Not added (cannot run yet): 3.", "1 more match this filter. Add again for them.", USE_RUN_LIST,
+    ]);
+    expect(r({ add: 0, already: 0, cannotRun: 0, remaining: 0 })).toEqual(["Added 0."]);
+    expect(r({ add: 1, already: 0, cannotRun: 0, remaining: 0 })).toEqual(["Added 1.", USE_RUN_LIST]);
+    expect(r({ add: 0, already: 1, cannotRun: 0, remaining: 7 })).toEqual(["Added 0.", "Already in the list: 1.", "7 more match this filter. Add again for them."]);
   });
 });
