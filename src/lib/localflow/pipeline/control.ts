@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { isValidCourseKey } from "@/lib/localflow/config";
+import { DRIVE_INVALID } from "./newRunText";
 import type { LaunchRecord, RunFile } from "./runfile";
 import type { PendingItem, CompletedItem, CurrentCard, RunControl } from "./types";
 
@@ -28,13 +29,16 @@ export interface ControlFacts {
   /** SHA-256 of the file now; null when unreadable; WORKLIST_TOO_LARGE for a file over the size limit. Called last. */
   worklistSha256: (file: string) => string | null;
   secretAvailable: (name: string) => boolean;
+  /** True when this path is an existing directory (the drive folder check). Absent counts as "not attached". */
+  driveDirExists?: (p: string) => boolean;
 }
 
 const KNOWN_SECRETS = ["PLAYBOOK_ID_SECRET", "GOLFAPI_KEY"];
 export const DRIVER_VALUE = new Set(["--worklist", "--db-dir", "--out-root", "--shards", "--limit", "--workers", "--timeout-min", "--max-frame-m", "--id-col", "--key-col", "--class-col", "--shard-col", "--stages"]);
 const PUSH_ROOT = "--push-root";
+const DRIVE_ROOT = "--drive-root";
 const DELETE_LOCAL = "--delete-local-after-push";
-const DRIVER_BOOL = new Set(["--allow-partial-greens", "--allow-centerline-fallback", "--cutout", PUSH_ROOT, DELETE_LOCAL]);
+const DRIVER_BOOL = new Set(["--allow-partial-greens", "--allow-centerline-fallback", "--cutout", PUSH_ROOT, DRIVE_ROOT, DELETE_LOCAL]);
 const TAIL_VALUE = new Set(["--labeler-model", "--bunker-model", "--green-model", "--green-osm-index"]);
 const TAIL_BOOL = new Set(["--read-stats"]);
 const MODEL_FLAGS = ["--labeler-model", "--bunker-model", "--green-model"];
@@ -84,18 +88,48 @@ export const NO_PUSH_ROOT = "This run uploads finished courses, and upload is no
 /** True when the console's own environment has a non-empty PLAYBOOK_PUSH_ROOT. Only this boolean ever leaves the server. */
 export const pushRootSet = (env: Record<string, string | undefined>): boolean => (env.PLAYBOOK_PUSH_ROOT ?? "") !== "";
 
-/** The first upload setting a recorded start may not carry, else null. Only a BARE --push-root (nothing after it, or another flag) and the
- *  full --delete-local-after-push are allowed; every other form, value, other --push* flag and abbreviation is a terminal setting. */
+export const UPLOAD_OR_DRIVE = "Choose the upload or the drive, not both.";
+export const NO_DRIVE_ROOT = "No drive folder is set where the console was started.";
+export const DRIVE_NOT_ATTACHED = "The drive is not attached. Attach it, then start again.";
+export const DRIVE_UNAVAILABLE_NOTE = "Stopped: the drive was not available. Attach it, then resume.";
+const DRIVE_ROOT_ENV = "PLAYBOOK_DRIVE_ROOT";
+
+export type DriveState = "ready" | "unset" | "missing" | "invalid";
+
+/** The twin of `parse_drive_root` in the driver's drive_store.py: the folder without trailing slashes, or null when the driver would refuse it
+ *  (a backslash, a quote or a control character; not absolute; only slashes; an empty, `.` or `..` segment). */
+function normalDriveRoot(v: string): string | null {
+  if (/[\\'"\x00-\x1f\x7f]/.test(v) || !v.startsWith("/")) return null;
+  const root = v.replace(/\/+$/, "");
+  if (root === "") return null;
+  return root.slice(1).split("/").some((s) => s === "" || s === "." || s === "..") ? null : root;
+}
+
+/** The drive folder of the console's own environment: unset (no value), invalid (a value the driver refuses), missing (the folder is not there: the drive is not attached)
+ *  or ready (an existing directory, by `isDir`). Only this word ever leaves the server, never the value. */
+export function driveState(env: Record<string, string | undefined>, isDir?: (p: string) => boolean): DriveState {
+  const v = env[DRIVE_ROOT_ENV] ?? "";
+  if (v === "") return "unset";
+  const root = normalDriveRoot(v);
+  if (root === null) return "invalid";
+  return isDir?.(root) === true ? "ready" : "missing";
+}
+
+/** The sentence why a drive run cannot start now; null when the drive is ready. */
+export const driveBlocker = (s: DriveState): string | null => (s === "ready" ? null : s === "unset" ? NO_DRIVE_ROOT : s === "invalid" ? DRIVE_INVALID : DRIVE_NOT_ATTACHED);
+
+/** The first upload setting a recorded start may not carry, else null. Only a BARE --push-root or --drive-root (nothing after it, or another flag)
+ *  and the full --delete-local-after-push are allowed; every other form, value, other --push* flag and abbreviation is a terminal setting. */
 function terminalUploadFlag(tokens: string[]): string | null {
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (!tok.startsWith("--")) continue;
     const name = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
-    const exact = tok === PUSH_ROOT || tok === DELETE_LOCAL;
-    if (name === PUSH_ROOT && tok === PUSH_ROOT) {
+    const exact = tok === PUSH_ROOT || tok === DRIVE_ROOT || tok === DELETE_LOCAL;
+    if ((name === PUSH_ROOT || name === DRIVE_ROOT) && tok === name) {
       const next = tokens[i + 1];
       if (next !== undefined && !next.startsWith("--")) return name;
-    } else if (!exact && (name.startsWith("--push") || abbreviates(name, DELETE_LOCAL))) return name;
+    } else if (!exact && (name.startsWith("--push") || abbreviates(name, DELETE_LOCAL) || abbreviates(name, DRIVE_ROOT) || name === DRIVE_ROOT)) return name;
   }
   return null;
 }
@@ -131,8 +165,11 @@ function badValue(driver: Map<string, string | true>): string | null {
 }
 
 export interface UploadChoice {
+  /** An upload or a move to the drive is on (the shared upload rules apply to both). */
   on: boolean;
   removeLocal: boolean;
+  /** A move to the drive (a bare --drive-root); `on` is then true as well. Absent for an upload or no upload. */
+  drive?: boolean;
 }
 
 interface ParsedLaunch {
@@ -152,7 +189,10 @@ export function parseLaunchArgv(argv: string[]): ParsedLaunch | string {
   if (bad) return bad;
   const tail = walk(cut < 0 ? [] : argv.slice(cut + 1), TAIL_VALUE, TAIL_BOOL);
   if ("blocked" in tail) return tail.blocked;
-  const upload = { on: driver.values.has(PUSH_ROOT), removeLocal: driver.values.has(DELETE_LOCAL) };
+  const push = driver.values.has(PUSH_ROOT);
+  const drive = driver.values.has(DRIVE_ROOT);
+  if (push && drive) return UPLOAD_OR_DRIVE;
+  const upload: UploadChoice = { on: push || drive, removeLocal: driver.values.has(DELETE_LOCAL), ...(drive ? { drive: true } : {}) };
   return upload.removeLocal && !upload.on ? REMOVE_WITHOUT_UPLOAD : { driver: driver.values, tail: tail.values, upload };
 }
 
@@ -168,7 +208,7 @@ export const UPLOAD_CHANGED = "This run's upload setting changed. Look at the ru
 
 /** True when what the page showed about upload is what the run's recorded start says now. No statement counts as "no upload". */
 export const uploadShownMatches = (shown: UploadChoice | undefined, actual: UploadChoice): boolean =>
-  shown === undefined ? !actual.on : shown.on === actual.on && shown.removeLocal === actual.removeLocal;
+  shown === undefined ? !actual.on : shown.on === actual.on && shown.removeLocal === actual.removeLocal && (shown.drive ?? false) === (actual.drive ?? false);
 
 function checkAbsolute(l: LaunchRecord): string | null {
   if (!path.isAbsolute(l.python)) return RELATIVE("python");
@@ -277,7 +317,9 @@ function launchBlocker(run: RunFile, facts: ControlFacts, want?: { sha: string |
   if (early) return early;
   const parsed = parseLaunchArgv(l.argv);
   if (typeof parsed === "string") return parsed;
-  if (parsed.upload.on && !pushRootSet(facts.serverEnv)) return NO_PUSH_ROOT;
+  const driveNo = parsed.upload.drive === true ? driveBlocker(driveState(facts.serverEnv, facts.driveDirExists)) : null;
+  if (driveNo !== null) return driveNo;
+  if (parsed.upload.on && parsed.upload.drive !== true && !pushRootSet(facts.serverEnv)) return NO_PUSH_ROOT;
   const wl = parsed.driver.get("--worklist") as string;
   return checkPython(l, facts) ?? checkScript(l, facts) ?? checkPaths(l, parsed, facts) ?? checkEnv(l, facts) ?? checkSecrets(l, facts)
     ?? checkHash(wl, facts, want);
@@ -348,13 +390,13 @@ export function rerunInputBlocker(run: RunFile, keys: unknown, from: unknown): s
 
 /** What a run-again check confirms: SHA-256 hex over the fresh work list hash, the run's `startedAt`, the keys sorted, the step and the parsed upload choice. */
 export function rerunToken(sha: string, startedAt: string, keys: string[], from: string, upload: UploadChoice): string {
-  return crypto.createHash("sha256").update(JSON.stringify([sha, startedAt, [...keys].sort(), from, upload.on, upload.removeLocal])).digest("hex");
+  return crypto.createHash("sha256").update(JSON.stringify([sha, startedAt, [...keys].sort(), from, upload.on, upload.removeLocal, upload.drive === true])).digest("hex");
 }
 
 /** What a plain start's check confirms: SHA-256 hex over the work list hash, the run's `startedAt` and the parsed upload choice
  *  (so a run.json rewritten after the preview, with the same `startedAt` and other upload flags, is refused). */
 export function startToken(sha: string, startedAt: string, upload: UploadChoice): string {
-  return crypto.createHash("sha256").update(JSON.stringify(["start", sha, startedAt, upload.on, upload.removeLocal])).digest("hex");
+  return crypto.createHash("sha256").update(JSON.stringify(["start", sha, startedAt, upload.on, upload.removeLocal, upload.drive === true])).digest("hex");
 }
 
 /** The run-again command: the recorded argv with the two flags (and `--plan` for a preview) put before the `--` separator, so they stay driver flags.
@@ -410,14 +452,17 @@ const WEB_PREFIXES = ["NEXT_", "__NEXT", "BOOK_", "LOCAL_", "TURBOPACK"];
 
 const isCleared = (n: string): boolean =>
   CLEAN_EXACT.has(n) || LIST_PREFIXES.some((p) => n.startsWith(p)) || WEB_EXACT.has(n) || WEB_PREFIXES.some((p) => n.startsWith(p))
-  || KNOWN_SECRETS.includes(n) || n === PUSH_ROOT_ENV || n === PUSH_CLASS_ENV;
+  || KNOWN_SECRETS.includes(n) || n === PUSH_ROOT_ENV || n === PUSH_CLASS_ENV || n === DRIVE_ROOT_ENV;
 
 /** Secret-looking names are dropped from the console's environment, except AWS_* (the driver may need the owner's AWS credentials). */
 const looksSecret = (n: string): boolean => /SECRET|KEY|TOKEN|PASSWORD/i.test(n) && !n.startsWith("AWS_");
 
 /** A new environment for the resumed driver; `baseEnv` and `launch` are not changed. Only CD_UPLOAD=none and a 4-digit NAIP year come from the run.
- *  `upload` (the argv has a bare --push-root): the archive root, and the storage class when it is one of the three allowed, come from the console's own environment. */
-export function childEnv(baseEnv: Record<string, string | undefined>, launch: LaunchRecord, secrets: Record<string, string>, upload = false): Record<string, string> {
+ *  `upload` (the argv has a bare --push-root): the archive root, and the storage class when it is one of the three allowed, come from the console's own environment.
+ *  An UploadChoice with `drive` (a bare --drive-root) gets the drive folder from the console's environment instead, and never the archive root. */
+export function childEnv(baseEnv: Record<string, string | undefined>, launch: LaunchRecord, secrets: Record<string, string>, choice: UploadChoice = { on: false, removeLocal: false }): Record<string, string> {
+  const drive = choice.drive === true;
+  const upload = !drive && choice.on;
   const out: Record<string, string> = {};
   for (const [n, v] of Object.entries(baseEnv)) if (v !== undefined && !isCleared(n) && !looksSecret(n)) out[n] = v;
   out.CD_UPLOAD = "none";
@@ -427,6 +472,7 @@ export function childEnv(baseEnv: Record<string, string | undefined>, launch: La
   const klass = baseEnv[PUSH_CLASS_ENV];
   if (upload && pushRootSet(baseEnv)) out[PUSH_ROOT_ENV] = baseEnv[PUSH_ROOT_ENV] as string;
   if (upload && klass !== undefined && PUSH_CLASSES.has(klass)) out[PUSH_CLASS_ENV] = klass;
+  if (drive && (baseEnv[DRIVE_ROOT_ENV] ?? "") !== "") out[DRIVE_ROOT_ENV] = baseEnv[DRIVE_ROOT_ENV] as string;
   return out;
 }
 
@@ -476,8 +522,13 @@ const NO_RUN_FILE = "This run has no record of its start, so the console cannot 
 
 /** Work out the RunControl of a run from facts only. */
 export function controlState(i: ControlStateInput): RunControl {
-  return { ...controlBase(i), startBlocked: startBlockedOf(i), addBlocked: addBlockedOf(i) };
+  const startBlocked = startBlockedOf(i);
+  const root = startBlocked !== null && ROOT_BLOCKERS.includes(startBlocked);
+  return { ...controlBase(i), startBlocked, ...(root ? { startRootBlocked: true } : {}), addBlocked: addBlockedOf(i) };
 }
+
+/** The start blockers about the upload root or the drive (the page shows them in the run bar). */
+const ROOT_BLOCKERS: readonly string[] = [NO_PUSH_ROOT, NO_DRIVE_ROOT, DRIVE_NOT_ATTACHED, DRIVE_INVALID];
 
 function controlBase(i: ControlStateInput): Omit<RunControl, "startBlocked" | "addBlocked"> {
   if (!i.hasRunFile) {
@@ -499,6 +550,7 @@ function controlBase(i: ControlStateInput): Omit<RunControl, "startBlocked" | "a
   return {
     ...base, phase: finished ? "finished" : resumable ? "paused" : "stopped", canStop: false, stopBlocked: null, canPause: false, pauseBlocked: null,
     canResume: resumable && i.unfinished > 0 && wait === null, resumeWait: wait, endedAt: i.endedAt,
+    ...(i.endedReason === "drive-unavailable" ? { endNote: DRIVE_UNAVAILABLE_NOTE } : {}),
   };
 }
 

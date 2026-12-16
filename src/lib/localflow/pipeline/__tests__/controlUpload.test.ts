@@ -96,6 +96,7 @@ describe("the blockers and an upload start", () => {
 describe("environment of the children", () => {
   const base = { HOME: "/h", PATH: "/web/bin", AWS_PROFILE: "mine", AWS_REGION: "r1", PLAYBOOK_PUSH_ROOT: "s3://b/p", PLAYBOOK_PUSH_STORAGE_CLASS: "STANDARD_IA" };
   const l = LAUNCH as LaunchRecord;
+  const UP = { on: true, removeLocal: false };
   it("without upload both stay cleared", () => {
     const e = childEnv(base, l, {});
     expect(e.PLAYBOOK_PUSH_ROOT).toBeUndefined();
@@ -103,20 +104,20 @@ describe("environment of the children", () => {
     expect(e.AWS_PROFILE).toBe("mine");
   });
   it("with upload the root and an allowed class come from the console", () => {
-    const e = childEnv(base, l, {}, true);
+    const e = childEnv(base, l, {}, UP);
     expect(e).toMatchObject({ PLAYBOOK_PUSH_ROOT: "s3://b/p", PLAYBOOK_PUSH_STORAGE_CLASS: "STANDARD_IA", AWS_PROFILE: "mine", CD_UPLOAD: "none" });
   });
   it.each(["STANDARD", "STANDARD_IA", "GLACIER_IR"])("class %s is passed", (c) => {
-    expect(childEnv({ ...base, PLAYBOOK_PUSH_STORAGE_CLASS: c }, l, {}, true).PLAYBOOK_PUSH_STORAGE_CLASS).toBe(c);
+    expect(childEnv({ ...base, PLAYBOOK_PUSH_STORAGE_CLASS: c }, l, {}, UP).PLAYBOOK_PUSH_STORAGE_CLASS).toBe(c);
   });
   it.each(["DEEP_ARCHIVE", "standard", "", "STANDARD ", "GLACIER_IR;x"])("class %j is dropped", (c) => {
-    expect(childEnv({ ...base, PLAYBOOK_PUSH_STORAGE_CLASS: c }, l, {}, true).PLAYBOOK_PUSH_STORAGE_CLASS).toBeUndefined();
+    expect(childEnv({ ...base, PLAYBOOK_PUSH_STORAGE_CLASS: c }, l, {}, UP).PLAYBOOK_PUSH_STORAGE_CLASS).toBeUndefined();
   });
   it("with upload but no root in the console: no root", () => {
-    expect(childEnv({ HOME: "/h" }, l, {}, true).PLAYBOOK_PUSH_ROOT).toBeUndefined();
+    expect(childEnv({ HOME: "/h" }, l, {}, UP).PLAYBOOK_PUSH_ROOT).toBeUndefined();
   });
   it("the plan child of an upload start gets the root and no AWS value; a tool child never gets it", () => {
-    const e = planEnv(base, l, true);
+    const e = planEnv(base, l, UP);
     expect(e.PLAYBOOK_PUSH_ROOT).toBe("s3://b/p");
     expect(Object.keys(e).some((n) => n.startsWith("AWS_"))).toBe(false);
     expect(e.PYTHONDONTWRITEBYTECODE).toBe("1");

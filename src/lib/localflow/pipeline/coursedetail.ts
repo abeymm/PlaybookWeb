@@ -192,6 +192,7 @@ const pickArchive = (a: CourseArchive): CourseArchive => ({
   ...(a.folderChanged === true ? { folderChanged: true as const } : {}),
   ...(a.existsDifferent === true ? { existsDifferent: true as const } : {}), ...(a.held === undefined ? {} : { held: a.held }),
   ...(a.different === undefined ? {} : { different: a.different }), ...(a.differentFiles === undefined ? {} : { differentFiles: a.differentFiles }),
+  ...(a.where === "drive" ? { where: "drive" as const } : {}), ...(a.driveReason === undefined ? {} : { driveReason: a.driveReason }), // an upload says nothing (absent = archive)
 });
 
 /** The run again offer; with the local folder gone (a course with a result) it is empty and carries the reason. */

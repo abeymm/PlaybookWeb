@@ -33,6 +33,8 @@ export interface PushReceipt {
   storageClass: string | null;
   files: number | null;
   bytes: number | null;
+  /** "drive" when the receipt says the copy is on the drive; absent otherwise. */
+  where?: "drive";
 }
 
 export interface ArchiveFacts extends CourseArchive {
@@ -49,7 +51,7 @@ export function parseReceipt(value: unknown, key: string): PushReceipt | null {
   const t = typeof value.pushedAt === "string" && value.pushedAt.length <= 40 ? Date.parse(value.pushedAt) : Number.NaN;
   return {
     attempt, pushedAt: Number.isFinite(t) ? new Date(t).toISOString() : null, storageClass: safeToken(value.storageClass),
-    files: nonNeg(value.files), bytes: nonNeg(value.bytes),
+    files: nonNeg(value.files), bytes: nonNeg(value.bytes), ...(value.where === "drive" ? { where: "drive" as const } : {}),
   };
 }
 
@@ -113,7 +115,10 @@ export function deriveArchive(rows: LedgerRow[], receipt: PushReceipt | null, fo
   const facts = receipt !== null && (upload === "uploaded" || upload === "changed");
   const newestPush = rows.filter((r) => r.push !== undefined).pop()?.push; // the newest row that HAS a push
   const alreadyThere = newestPush?.alreadyThere;
+  const where = newestPush !== undefined ? (newestPush.where ?? "archive") : (receipt?.where ?? "archive"); // a drive row or receipt means a move; no `where` means an upload
   return {
+    where,
+    ...(upload === "failed" && newestPush?.driveReason !== undefined ? { driveReason: newestPush.driveReason } : {}),
     ...(newestPush?.result === "folder-changed" ? { folderChanged: true as const } : {}),
     ...(newestPush?.result === "exists-different" && rows[rows.length - 1]?.push === newestPush // only while no later attempt row came after it
       ? { existsDifferent: true as const, ...(newestPush.different === undefined ? {} : { different: newestPush.different }), ...(newestPush.differentFiles === undefined ? {} : { differentFiles: newestPush.differentFiles }) }
@@ -134,6 +139,7 @@ export const rerunBlockReason = (local: LocalState): string | null => (local ===
 /** Run totals over the courses that have a push row or a receipt. `folderExists` is the real state of each course's folder. */
 export function archiveTotals(items: { archive: ArchiveFacts; folderExists: boolean }[]): ArchiveTotals {
   const t: ArchiveTotals = { courses: items.length, uploaded: 0, removed: 0, bytesUploaded: 0, bytesOnMac: 0, failed: 0 };
+  if (items.some((i) => i.archive.where === "drive")) t.where = "drive";
   for (const { archive: a, folderExists } of items) {
     if (a.upload === "uploaded" || a.upload === "changed") t.uploaded += 1; // the archive copy exists: same set as bytesUploaded
     if (a.upload === "failed") t.failed += 1;

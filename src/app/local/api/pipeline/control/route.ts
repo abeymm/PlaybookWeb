@@ -18,7 +18,7 @@ const MAX_KEY_CHARS = 64;
 const SHA = /^[0-9a-f]{64}$/;
 const STARTED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 
-type Body = { run: string; action: ControlAction; sha?: string; startedAt?: string; keys?: string[]; from?: string; token?: string; upload?: { on: boolean; removeLocal: boolean } };
+type Body = { run: string; action: ControlAction; sha?: string; startedAt?: string; keys?: string[]; from?: string; token?: string; upload?: { on: boolean; removeLocal: boolean; drive?: boolean } };
 
 /** The "run again" actions take exactly these fields and no others; null for any other shape. */
 function readRerun(v: Record<string, unknown>, run: string, action: "rerunPlan" | "rerun"): Body | null {
@@ -32,13 +32,14 @@ function readRerun(v: Record<string, unknown>, run: string, action: "rerunPlan" 
   return typeof token === "string" && SHA.test(token) ? { run, action, keys: keys as string[], from, token } : null;
 }
 
-/** The `upload` field of a resume body: exactly `{on, removeLocal}` (booleans); absent is allowed (the server decides), anything else is a bad body. */
+/** The `upload` field of a resume body: exactly `{on, removeLocal}` (booleans), plus `drive` (boolean) for a drive run; absent is allowed (the server decides), anything else is a bad body. */
 function readResume(v: Record<string, unknown>, run: string): Body | null {
   if (Object.hasOwn(v, "sha") || Object.hasOwn(v, "startedAt") || Object.hasOwn(v, "token")) return null;
   if (!Object.hasOwn(v, "upload")) return { run, action: "resume" };
   const u = v.upload as Record<string, unknown> | null;
-  const good = typeof u === "object" && u !== null && !Array.isArray(u) && Object.keys(u).sort().join() === "on,removeLocal" && typeof u.on === "boolean" && typeof u.removeLocal === "boolean";
-  return good ? { run, action: "resume", upload: { on: u.on as boolean, removeLocal: u.removeLocal as boolean } } : null;
+  const keys = typeof u === "object" && u !== null && !Array.isArray(u) ? Object.keys(u).sort().join() : "";
+  const good = u !== null && (keys === "on,removeLocal" || (keys === "drive,on,removeLocal" && typeof u.drive === "boolean")) && typeof u.on === "boolean" && typeof u.removeLocal === "boolean";
+  return good ? { run, action: "resume", upload: { on: u.on as boolean, removeLocal: u.removeLocal as boolean, ...(u.drive === true ? { drive: true } : {}) } } : null;
 }
 
 /** The fields the route reads from the body (`sha` only with "start", and then required); null for anything else. Other fields are never looked at,

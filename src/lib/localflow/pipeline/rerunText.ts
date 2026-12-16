@@ -36,6 +36,11 @@ const REFUSALS = new Map<string, string>([
   ["a key is listed twice", BAD_KEYS],
   ["--only-keys must come before the -- separator; nothing was started", RERUN_GENERIC_REFUSAL],
   ["--rerun-from must come before the -- separator; nothing was started", RERUN_GENERIC_REFUSAL],
+  // The driver's start refusals about the drive (whole lines, no prefix word): fixed page text, the folder is never shown.
+  ["batch refused to start: the drive is not attached.", "The drive is not attached. Attach it, then start again."],
+  ["batch refused to start: the drive folder is on the same disk as the run.", "The drive folder is on this Mac's own disk. Choose a folder on the attached drive."],
+  ["batch refused to start: the drive is read-only.", "The drive is read-only."],
+  ["batch refused to start: the drive is full.", "The drive is full."],
 ]);
 
 const REFUSAL_LINE = /^batch_us refused: ?(.*)$/;
@@ -43,9 +48,11 @@ const REFUSAL_LINE = /^batch_us refused: ?(.*)$/;
  *  Matched on its start only; the rest (the reason words, the key list) is never shown: the answer is the fixed sentence. */
 const FOLDERS_GONE_LINE = /^batch_us refused: the local files of /;
 
-/** The driver's refusal of upload with a fetch-only pass (`--stages seed`): `batch_us refused: --push-root is not possible with a fetch-only pass (...): ...`. Matched on its start only. */
+/** The driver's refusal of upload (or a move to the drive) with a fetch-only pass (`--stages seed`): `batch_us refused: --push-root|--drive-root is not possible with a fetch-only pass (...): ...`. Matched on its start only. */
 const FETCH_ONLY_LINE = /^batch_us refused: --push-root is not possible with a fetch-only pass/;
+const FETCH_ONLY_DRIVE_LINE = /^batch_us refused: --drive-root is not possible with a fetch-only pass/;
 export const FETCH_ONLY_REASON = "This run only fetches source files, so it cannot upload. Start it without upload.";
+export const FETCH_ONLY_DRIVE_REASON = "This run only fetches source files, so it cannot move courses to the drive. Start it without the drive.";
 
 /** The fixed page text for the first line of driver output that is a known refusal reason (exact match, with or without the `batch_us refused: ` prefix).
  *  An unknown `batch_us refused:` line gives the generic text when `generic`, else null; no such line gives null. */
@@ -55,6 +62,7 @@ export function driverRefusalText(output: string, generic = true): string | null
     const line = raw.trim();
     if (FOLDERS_GONE_LINE.test(line)) return MISSING_REASON;
     if (FETCH_ONLY_LINE.test(line)) return FETCH_ONLY_REASON;
+    if (FETCH_ONLY_DRIVE_LINE.test(line)) return FETCH_ONLY_DRIVE_REASON;
     const m = REFUSAL_LINE.exec(line);
     const known = REFUSALS.get(m === null ? line : m[1]);
     if (known !== undefined) return known;
@@ -66,6 +74,7 @@ export function driverRefusalText(output: string, generic = true): string | null
 /** The one line a run-again check shows when the run uploads; null when it does not. */
 export function rerunUploadLine(u: PlanResponse["upload"]): string | null {
   if (u === undefined) return null;
+  if (u.drive === true) return "This run moves each finished course to the drive: the course is moved again when it finishes. Its local files are then removed unless it needs review.";
   return `This run uploads: the course is uploaded again when it finishes.${u.removeLocal ? " Its local files are then removed unless it needs review." : ""}`;
 }
 

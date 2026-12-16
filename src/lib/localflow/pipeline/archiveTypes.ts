@@ -9,9 +9,18 @@ import type { FinalCleanup } from "./types";
 export type PushResult =
   | "ok" | "dry-run" | "upload-failed" | "verify-failed" | "refused" | "marker-failed" | "receipt-failed" | "skipped-no-verdict" | "folder-changed" | "exists-different" | "held-for-review";
 
+/** Where finished courses go: the private archive (an upload) or the attached drive (a move). */
+export type ArchiveWhere = "archive" | "drive";
+/** Why the drive was not usable at a course (the driver's four exact values; anything else is dropped). */
+export type DriveReason = "not-attached" | "same-disk" | "read-only" | "full";
+
 /** The ledger row's `push` object, bounded. The driver's `error` text is never read. */
 export interface PushRecord {
   result: PushResult;
+  /** "drive" for a move to the drive; absent for an upload (and for anything else the driver wrote). */
+  where?: "drive";
+  /** A failed move only: why the drive was not usable. */
+  driveReason?: DriveReason;
   files: number | null;
   bytes: number | null;
   storageClass: string | null;
@@ -73,6 +82,10 @@ export type LocalState = "present" | "removed" | "missing";
 
 export interface CourseArchive {
   upload: UploadState;
+  /** Where the course goes: from the newest push row, else the receipt, else "archive". */
+  where?: ArchiveWhere;
+  /** Present only when the newest push row is a failed move that names why the drive was not usable. */
+  driveReason?: DriveReason;
   local: LocalState;
   keptForReview: boolean;
   removalAsked: boolean;
@@ -101,6 +114,7 @@ export interface CourseArchive {
 /** The part of CourseArchive the board shows, plus the hole count (from the saved summary, for a course whose timing file is gone). */
 export interface BoardArchive {
   upload: UploadState;
+  where?: ArchiveWhere;
   local: LocalState;
   keptForReview: boolean;
   removalIncomplete: boolean;
@@ -119,4 +133,6 @@ export interface ArchiveTotals {
   /** Sum of the saved folder sizes of those courses whose folder still exists. */
   bytesOnMac: number;
   failed: number;
+  /** "drive" when the counted courses were moved to the drive; absent for an upload run. */
+  where?: "drive";
 }

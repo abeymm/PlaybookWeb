@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Chip } from "@/app/admin/_components/ui";
-import { controlButtons, pausingText, phaseLabel, RESUME_FAST_MS, resumeButtonLabel, resumeDialogLabels, resumeLocked, resumeOffer, resumeRequest } from "@/lib/localflow/pipeline/format";
+import { controlButtons, pausingText, phaseLabel, RESUME_FAST_MS, startBlockLine, resumeButtonLabel, resumeDialogLabels, resumeLocked, resumeOffer, resumeRequest } from "@/lib/localflow/pipeline/format";
 import type { ControlAction, ControlRequest, ControlResponse, CurrentCard, RunControl } from "@/lib/localflow/pipeline/types";
 import { STATUS_CLASS } from "./CompletedLane";
 import { runUploadSentence } from "@/lib/localflow/pipeline/archiveText";
@@ -49,7 +49,7 @@ export default function RunControlBar({
   control: RunControl;
   current: CurrentCard[];
   /** What the run's recorded start says about upload (the runs answer); undefined while unknown. */
-  upload?: { on: boolean; removeLocal: boolean };
+  upload?: { on: boolean; removeLocal: boolean; drive?: boolean };
   /** Courses of the run whose upload failed (the board's totals); the resume confirm says they are retried without their steps. */
   failedUploads?: number;
   onDone: (action: ControlAction, runId: string) => void;
@@ -102,6 +102,7 @@ export default function RunControlBar({
   const uploadNote = runUploadSentence(upload);
   const pauseNote = control.pauseBlocked;
   const label = phaseLabel(control.phase);
+  const blockLine = startBlockLine(control, control.phase === "stopped" ? control.resumeBlocked : null);
   const note = control.phase === "stopped" ? control.resumeBlocked : control.phase === "running" ? control.stopBlocked : null;
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-1">
@@ -131,6 +132,8 @@ export default function RunControlBar({
       </div>
       {uploadNote && <p className="max-w-full break-words text-xs text-muted-foreground">{uploadNote}</p>}
       {note && <p className="max-w-full break-words text-xs text-muted-foreground">{note}</p>}
+      {blockLine && <p className="max-w-full break-words text-xs text-amber-700 dark:text-amber-300">{blockLine}</p>}
+      {control.endNote && !blockLine && <p className="max-w-full break-words text-xs text-amber-700 dark:text-amber-300">{control.endNote}</p>}
       {pauseNote && <p className="min-w-0 max-w-full break-words text-xs text-muted-foreground">{pauseNote}</p>}
       {offer.wait && <p className="min-w-0 max-w-full break-words text-xs text-amber-700 dark:text-amber-300">{offer.wait}</p>}
       {shownNote && <p className="max-w-full break-words text-xs text-muted-foreground">{shownNote}</p>}

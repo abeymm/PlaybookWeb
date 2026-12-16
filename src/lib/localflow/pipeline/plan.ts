@@ -37,6 +37,8 @@ export interface PlanLine {
   doneNotUploaded?: number;
   /** Present only when the `upload` object has a whole number `uploadOnly`: courses that would get an upload-only attempt. */
   uploadOnly?: number;
+  /** Present only when the `upload` object has `where: "drive"` (any other value is ignored). */
+  uploadWhere?: "drive";
   /** Courses the driver holds for review and does not start; 0 when the line has none or a bad value. */
   heldForReview: number;
 }
@@ -106,6 +108,7 @@ export function parsePlanLine(stdout: string): PlanLine | null {
   const notUploaded = doneNotUploadedOf(v.upload);
   if (notUploaded !== undefined) line.doneNotUploaded = notUploaded;
   if (isObj(v.upload) && count(v.upload.uploadOnly)) line.uploadOnly = v.upload.uploadOnly;
+  if (isObj(v.upload) && v.upload.where === "drive") line.uploadWhere = "drive";
   return line;
 }
 
@@ -137,6 +140,6 @@ export function toPlanResponse(run: string, startedAt: string, p: PlanLine, rows
     run, sha: p.sha, startedAt, rows: p.rows, inScope: p.inScope, done: p.done, skipped: p.skipped, beyondLimit: p.beyondLimit,
     toRun: all.length, shown: all.slice(0, SHOWN_COURSES), counts, ...(p.heldForReview > 0 ? { heldForReview: p.heldForReview } : {}),
     ...(p.pendingRerun === undefined ? {} : { pendingRerun: p.pendingRerun }), ...(p.rerun === undefined ? {} : { rerun: p.rerun }),
-    ...(upload?.on ? { upload: { on: true as const, removeLocal: upload.removeLocal, doneNotUploaded: p.doneNotUploaded ?? 0, ...(p.uploadOnly === undefined ? {} : { uploadOnly: p.uploadOnly }) } } : {}),
+    ...(upload?.on ? { upload: { on: true as const, removeLocal: upload.removeLocal, ...(upload.drive === true || p.uploadWhere === "drive" ? { drive: true as const } : {}), doneNotUploaded: p.doneNotUploaded ?? 0, ...(p.uploadOnly === undefined ? {} : { uploadOnly: p.uploadOnly }) } } : {}),
   };
 }

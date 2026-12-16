@@ -238,7 +238,7 @@ function spawnChild(
     fd = log.fd;
     const req: SpawnRequest = {
       command: spec.command, args: spec.args,
-      options: { cwd: spec.cwd, env: childEnv(c.env, launch, s.secrets, uploadOf(launch).on), detached: true, stdio: ["ignore", log.fd, log.fd] },
+      options: { cwd: spec.cwd, env: childEnv(c.env, launch, s.secrets, uploadOf(launch)), detached: true, stdio: ["ignore", log.fd, log.fd] },
     };
     const handle = (opts?.spawnDetached ?? realSpawn)(req);
     handle.unref();
@@ -251,14 +251,26 @@ function spawnChild(
   }
 }
 
-/** The console's own upload values, to hide in any text from the driver: the archive root, its bucket (any length), the whole prefix after the bucket and path pieces, and the AWS profiles (AWS_PROFILE, AWS_DEFAULT_PROFILE; any length).
+/** The console's own upload values, to hide in any text from the driver: the drive folder (as given, without trailing slashes, and its real path; never single path pieces), the archive root, its bucket (any length), the whole prefix after the bucket and path pieces, and the AWS profiles (AWS_PROFILE, AWS_DEFAULT_PROFILE; any length).
  *  Never recorded, never shown. Values of 1 to 3 characters are matched as whole tokens only (see redactValues). */
 export function consoleHidden(env: Record<string, string | undefined>): string[] {
   const root = env.PLAYBOOK_PUSH_ROOT ?? "";
   const bucket = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/]*)/.exec(root)?.[1] ?? root.split("/")[0];
   const pieces = root.split(/[/:]+/).filter((p) => p.length >= 4);
   const prefix = (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*(.*)$/.exec(root)?.[1] ?? root.slice(root.indexOf("/") + 1 || root.length)).replace(/^\/+|\/+$/g, "");
-  return [root, bucket, ...pieces, prefix, env.AWS_PROFILE ?? "", env.AWS_DEFAULT_PROFILE ?? ""].filter((v) => v !== "");
+  return [root, bucket, ...pieces, prefix, env.AWS_PROFILE ?? "", env.AWS_DEFAULT_PROFILE ?? "", ...driveHidden(env.PLAYBOOK_DRIVE_ROOT ?? "")].filter((v) => v !== "");
+}
+
+/** The drive folder as given, without trailing slashes, and its real path: whole-path values only, never single path pieces (they would garble ordinary words). */
+function driveHidden(drive: string): string[] {
+  const bare = drive.replace(/\/+$/, "");
+  let real = "";
+  try {
+    real = bare === "" ? "" : fs.realpathSync(bare);
+  } catch {
+    real = "";
+  }
+  return [drive, bare, real].filter((v) => v !== "/");
 }
 
 /** Values of the recorded start command, to hide in any text from the driver. */
@@ -276,7 +288,8 @@ function readLogTail(file: string): string {
   }
 }
 
-const USEFUL = (l: string): boolean => l.startsWith("batch refused to start") || l.startsWith("[batch_us]") || l.startsWith("usage:") || l.includes("error:");
+const USEFUL = (l: string): boolean =>
+  l.startsWith("batch refused to start") || l.startsWith("[batch_us]") || l.startsWith("usage:") || l.includes("error:") || l.startsWith("--drive-root refused");
 
 /** The last useful lines of driver output, scrubbed and with ids and recorded values hidden; null when there is none. */
 function hiddenDetail(text: string, root: string, id: string, launch: LaunchRecord, scrub: (t: string) => string, env: Record<string, string | undefined>): string | null {
@@ -414,7 +427,7 @@ function planInFlight(): Set<string> {
 }
 
 /** The environment of the plan child: the clean child environment without any AWS value and without secrets; no bytecode written. */
-export function planEnv(env: Record<string, string | undefined>, launch: LaunchRecord, upload = false): Record<string, string> {
+export function planEnv(env: Record<string, string | undefined>, launch: LaunchRecord, upload: UploadChoice = { on: false, removeLocal: false }): Record<string, string> {
   const out = Object.fromEntries(Object.entries(childEnv(env, launch, {}, upload)).filter(([n]) => !n.startsWith("AWS_")));
   return { ...out, PYTHONDONTWRITEBYTECODE: "1" };
 }
@@ -428,7 +441,7 @@ function planGated(root: string, id: string, opts: ServerOpts | undefined, rerun
   const checked = checkedFor(root, id, g.run, opts ?? {}, c.env);
   if (checked === null) return refuse("The recorded start command is missing.");
   const spec = rerun === undefined ? buildPlanSpec(g.launch, checked) : buildRerunSpec(g.launch, checked, rerun.keys, rerun.from, true);
-  const options = { cwd: spec.cwd, env: planEnv(c.env, g.launch, uploadOf(g.launch).on), timeoutMs: PLAN_TIMEOUT_MS, maxBuffer: PLAN_MAX_BYTES };
+  const options = { cwd: spec.cwd, env: planEnv(c.env, g.launch, uploadOf(g.launch)), timeoutMs: PLAN_TIMEOUT_MS, maxBuffer: PLAN_MAX_BYTES };
   const res = (opts?.runPlan ?? realRunPlan)({ command: spec.command, args: spec.args, options });
   const failed = planFailure(res, root, id, g.launch, opts, c.env, rerun !== undefined);
   if (failed) return failed;

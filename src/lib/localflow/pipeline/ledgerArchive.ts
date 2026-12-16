@@ -5,7 +5,7 @@
 import { cleanupOfRelevance } from "./finalfile";
 import { cleanNameTo, isObj } from "./plan";
 import { LONG_DIGIT_RUN, safeToken } from "./redact";
-import type { HeldWhy } from "./archiveTypes";
+import type { DriveReason, HeldWhy } from "./archiveTypes";
 import type { CourseSummary, PushRecord, PushResult, SummarySources } from "./types";
 
 export const PUSH_RESULTS: ReadonlySet<string> = new Set<PushResult>([
@@ -99,6 +99,10 @@ function differentFilesOf(v: unknown, key: string | undefined): string[] | null 
 /** The two exact reasons of a held-for-review push; anything else is dropped. */
 const heldWhyOf = (v: unknown): HeldWhy | null => (v === "needs-review" || v === "no-review-result" ? v : null);
 
+const DRIVE_REASONS: ReadonlySet<string> = new Set<DriveReason>(["not-attached", "same-disk", "read-only", "full"]);
+/** The driver's exact drive reason, else null. */
+export const driveReasonOf = (v: unknown): DriveReason | null => (typeof v === "string" && DRIVE_REASONS.has(v) ? (v as DriveReason) : null);
+
 /** The ledger row's `push`, or null when it is not an object or its `result` is not a known value. */
 export function parsePush(v: unknown, courseKey?: string): PushRecord | null {
   if (!isObj(v) || typeof v.result !== "string" || !PUSH_RESULTS.has(v.result)) return null;
@@ -106,7 +110,9 @@ export function parsePush(v: unknown, courseKey?: string): PushRecord | null {
   const different = nonNeg(v.different);
   const differentFiles = differentFilesOf(v.differentFiles, courseKey);
   const why = heldWhyOf(v.why);
+  const driveReason = driveReasonOf(v.driveReason);
   return {
+    ...(v.where === "drive" ? { where: "drive" as const } : {}), ...(driveReason === null ? {} : { driveReason }),
     ...(why === null ? {} : { why }),
     ...(alreadyThere === null ? {} : { alreadyThere }),
     ...(different === null ? {} : { different }), ...(differentFiles === null ? {} : { differentFiles }),

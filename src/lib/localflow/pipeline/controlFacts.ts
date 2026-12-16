@@ -58,6 +58,17 @@ export interface ControlDeps {
   scrub?: (text: string) => string;
   /** Signal 0 to the process group of `pid` (default `process.kill(-pid, 0)`); throws like it. Tests inject it. */
   killGroup?: (pid: number) => void;
+  /** True when a path is an existing directory (the drive folder check; default one `stat`). Tests inject it. */
+  driveDirExists?: (p: string) => boolean;
+}
+
+/** One `stat`: true for an existing directory (a link to one counts). */
+export function isDirectory(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 const MAX_WORKLIST_BYTES = 64 * 1024 * 1024;
@@ -145,6 +156,7 @@ export function buildFacts(root: string, id: string, deps: ControlDeps, env: Rec
     exists: (p) => fs.existsSync(p),
     realpath: realOrNull,
     worklistSha256: (file) => hashFile(file, fresh),
+    driveDirExists: deps.driveDirExists ?? isDirectory,
     secretAvailable: (name) => {
       if (deps.secretAvailable) return deps.secretAvailable(name);
       return name === "GOLFAPI_KEY" ? Boolean(env.GOLFAPI_KEY) : idSecretAvailable();

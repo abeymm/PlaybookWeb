@@ -5,7 +5,7 @@
 // Same look and focus rules as StartDialog: a fixed overlay, Esc and Cancel close it (not while busy), focus returns to the opener.
 
 import { useEffect, useId, useRef, useState } from "react";
-import { defaultTemplate, folderPrefill, NO_TEMPLATE_TEXT, planLines, REMOVE_LABEL, REMOVE_WARNING, UPLOAD_LABEL, UPLOAD_NOT_SET_UP } from "@/lib/localflow/pipeline/newRunText";
+import { chooseDest, defaultTemplate, DRIVE_COPY_HINT, DRIVE_HINT, DRIVE_LABEL, DRIVE_NOTE, driveBoxDisabled, folderPrefill, NO_TEMPLATE_TEXT, planLines, REMOVE_LABEL, REMOVE_WARNING, showDriveCopyHint, UPLOAD_LABEL, UPLOAD_NOT_SET_UP, type DestChoice } from "@/lib/localflow/pipeline/newRunText";
 import type { NewRunPlan, RunListEntry } from "@/lib/localflow/pipeline/types";
 import { postNewRunBody } from "./controlApi";
 import type { ControlFailure } from "./RunControlBar";
@@ -13,7 +13,20 @@ import { ErrorBox } from "./StartDialog";
 
 const FIELD = "min-w-0 rounded border border-border bg-card px-2 py-1 text-sm";
 
-export default function NewRunDialog({ runs, openRun, uploadReady, onCreated, onClose }: { runs: RunListEntry[]; openRun: string | null; uploadReady: boolean; onCreated: (id: string) => void; onClose: () => void }) {
+/** What the runs answer says about the drive: ready, and why not (never the folder). */
+export interface DriveFact {
+  ready: boolean;
+  reason: "unset" | "missing" | "invalid" | null;
+}
+
+/** The boxes a template's recorded start begins with; a box the console cannot do (upload or drive not ready) starts off. */
+function destOf(run: RunListEntry | undefined, uploadReady: boolean, driveReady: boolean): DestChoice {
+  const drive = driveReady && run?.upload.drive === true;
+  const upload = uploadReady && run?.upload.on === true && run.upload.drive !== true;
+  return { upload, removeLocal: upload && run?.upload.removeLocal === true, drive };
+}
+
+export default function NewRunDialog({ runs, openRun, uploadReady, drive, onCreated, onClose }: { runs: RunListEntry[]; openRun: string | null; uploadReady: boolean; drive: DriveFact; onCreated: (id: string) => void; onClose: () => void }) {
   const titleId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<Element | null>(null);
@@ -26,8 +39,7 @@ export default function NewRunDialog({ runs, openRun, uploadReady, onCreated, on
   const [name, setName] = useState("");
   const [folder, setFolder] = useState(first === null ? "" : folderPrefill(first));
   const [workers, setWorkers] = useState(String(firstRun?.workers ?? 1));
-  const [upload, setUpload] = useState(uploadReady && firstRun?.upload.on === true);
-  const [removeLocal, setRemoveLocal] = useState(uploadReady && firstRun?.upload.on === true && firstRun.upload.removeLocal);
+  const [dest, setDest] = useState<DestChoice>(destOf(firstRun, uploadReady, drive.ready));
   const [plan, setPlan] = useState<NewRunPlan | null>(null);
   const [failure, setFailure] = useState<ControlFailure | null>(null);
   const [busy, setBusy] = useState<"check" | "create" | null>(null);
@@ -72,20 +84,13 @@ export default function NewRunDialog({ runs, openRun, uploadReady, onCreated, on
     setFolder(folderPrefill(id));
     const run = runs.find((r) => r.id === id);
     setWorkers(String(run?.workers ?? 1));
-    setUpload(uploadReady && run?.upload.on === true);
-    setRemoveLocal(uploadReady && run?.upload.on === true && run.upload.removeLocal);
+    setDest(destOf(run, uploadReady, drive.ready));
     setPlan(null);
     setFailure(null);
   };
 
-  const toggleUpload = (on: boolean) => {
-    setUpload(on);
-    if (!on) setRemoveLocal(false);
-    setPlan(null);
-    setFailure(null);
-  };
-  const toggleRemove = (on: boolean) => {
-    setRemoveLocal(on);
+  const toggle = (box: "upload" | "removeLocal" | "drive", on: boolean) => {
+    setDest(chooseDest(dest, box, on));
     setPlan(null);
     setFailure(null);
   };
@@ -96,7 +101,7 @@ export default function NewRunDialog({ runs, openRun, uploadReady, onCreated, on
     if (action === "create" && !plan) return;
     setBusy(action === "plan" ? "check" : "create");
     setFailure(null);
-    const body = { template, name, folder, workers: Number(workers), upload, removeLocal };
+    const body = { template, name, folder, workers: Number(workers), ...dest };
     const r = await postNewRunBody(action === "plan" ? { action, ...body } : { action, ...body, token: (plan as NewRunPlan).token });
     setBusy(null);
     if (!r.ok) {
@@ -138,15 +143,22 @@ export default function NewRunDialog({ runs, openRun, uploadReady, onCreated, on
             </label>
             <div className="flex flex-col gap-1">
               <label className="flex items-start gap-2">
-                <input type="checkbox" checked={upload} disabled={!uploadReady || busy !== null} onChange={(e) => toggleUpload(e.target.checked)} className="mt-1" />
+                <input type="checkbox" checked={dest.upload} disabled={!uploadReady || dest.drive || busy !== null} onChange={(e) => toggle("upload", e.target.checked)} className="mt-1" />
                 <span>{UPLOAD_LABEL}</span>
               </label>
               <label className="flex items-start gap-2 pl-6">
-                <input type="checkbox" checked={removeLocal} disabled={!uploadReady || !upload || busy !== null} onChange={(e) => toggleRemove(e.target.checked)} className="mt-1" />
+                <input type="checkbox" checked={dest.removeLocal} disabled={!uploadReady || !dest.upload || busy !== null} onChange={(e) => toggle("removeLocal", e.target.checked)} className="mt-1" />
                 <span>{REMOVE_LABEL}</span>
               </label>
-              {removeLocal && <p className="pl-6 text-xs text-amber-700 dark:text-amber-300">{REMOVE_WARNING}</p>}
+              {dest.removeLocal && <p className="pl-6 text-xs text-amber-700 dark:text-amber-300">{REMOVE_WARNING}</p>}
               {!uploadReady && <p className="text-xs text-muted-foreground">{UPLOAD_NOT_SET_UP}</p>}
+              <label className="flex items-start gap-2">
+                <input type="checkbox" checked={dest.drive} disabled={driveBoxDisabled(dest, drive.ready, busy !== null)} onChange={(e) => toggle("drive", e.target.checked)} className="mt-1" />
+                <span>{DRIVE_LABEL}</span>
+              </label>
+              {dest.drive && <p className="pl-6 text-xs text-muted-foreground">{DRIVE_NOTE}</p>}
+              {!drive.ready && drive.reason !== null && <p className="text-xs text-muted-foreground">{DRIVE_HINT[drive.reason]}</p>}
+              {showDriveCopyHint(runs.find((r) => r.id === template)?.upload.drive === true, drive.ready) && <p className="text-xs text-muted-foreground">{DRIVE_COPY_HINT}</p>}
             </div>
             {plan && <ul className="flex flex-col gap-0.5 break-words">{planLines(plan).map((l) => <li key={l}>{l}</li>)}</ul>}
           </>

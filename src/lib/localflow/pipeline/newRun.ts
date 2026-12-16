@@ -3,7 +3,7 @@
 // Sentences name a rule and never carry a value, a path or an id.
 
 import crypto from "node:crypto";
-import { DRIVER_VALUE, parseLaunchArgv, REMOVE_WITHOUT_UPLOAD, STAGES, VALUE_RULES } from "./control";
+import { DRIVER_VALUE, parseLaunchArgv, REMOVE_WITHOUT_UPLOAD, STAGES, UPLOAD_OR_DRIVE, VALUE_RULES } from "./control";
 import { isValidRunId } from "./paths";
 import type { LaunchRecord, RunFile } from "./runfile";
 import { oneObject } from "./worklistTool";
@@ -50,9 +50,11 @@ export interface NewRunValues {
   upload: boolean;
   /** The form's choice: --delete-local-after-push (needs `upload`). */
   removeLocal: boolean;
+  /** The form's choice: a bare --drive-root with --delete-local-after-push. Never together with `upload` or `removeLocal`. */
+  drive?: boolean;
 }
 
-const DROPPED = new Set(["--limit", "--shards", "--push-root", "--delete-local-after-push"]);
+const DROPPED = new Set(["--limit", "--shards", "--push-root", "--drive-root", "--delete-local-after-push"]);
 
 /**
  * The template's recorded start with `--out-root`, `--worklist` and `--workers` set, `--limit` and `--shards` removed, and the upload flags
@@ -61,6 +63,7 @@ const DROPPED = new Set(["--limit", "--shards", "--push-root", "--delete-local-a
  * to the driver part. Everything else, including the part after `--`, is copied untouched.
  */
 export function composeLaunch(l: LaunchRecord, to: NewRunValues): LaunchRecord | string {
+  if (to.drive === true && (to.upload || to.removeLocal)) return UPLOAD_OR_DRIVE;
   if (to.removeLocal && !to.upload) return REMOVE_WITHOUT_UPLOAD;
   const parsed = parseLaunchArgv(l.argv);
   if (typeof parsed === "string") return parsed;
@@ -92,7 +95,8 @@ export function composeLaunch(l: LaunchRecord, to: NewRunValues): LaunchRecord |
   }
   for (const [name, v] of set) if (!done.has(name)) out.push(name, v);
   if (to.upload) out.push("--push-root");
-  if (to.removeLocal) out.push("--delete-local-after-push");
+  if (to.drive === true) out.push("--drive-root");
+  if (to.removeLocal || to.drive === true) out.push("--delete-local-after-push"); // a move always removes the local folder after the verified copy
   return { ...l, argv: [...out, ...(cut < 0 ? [] : l.argv.slice(cut))], env: { ...l.env }, secretEnv: [...l.secretEnv] };
 }
 
@@ -111,8 +115,8 @@ const sha256 = (text: string): string => crypto.createHash("sha256").update(text
 
 /** What a check confirms: SHA-256 hex over the template run id, its `startedAt`, the hash of its parsed start, the new run id, the workers
  *  and the two upload choices (a check made with one choice cannot create a run with another). */
-export function newRunToken(templateId: string, startedAt: string, launch: LaunchRecord, newId: string, workers: number, upload: boolean, removeLocal: boolean): string {
-  return sha256(JSON.stringify([templateId, startedAt, sha256(canonical(launch)), newId, workers, upload, removeLocal]));
+export function newRunToken(templateId: string, startedAt: string, launch: LaunchRecord, newId: string, workers: number, upload: boolean, removeLocal: boolean, drive = false): string {
+  return sha256(JSON.stringify([templateId, startedAt, sha256(canonical(launch)), newId, workers, upload, removeLocal, drive]));
 }
 
 // ---- plain facts of the template ----------------------------------------------------------------

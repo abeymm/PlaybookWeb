@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 const PLAN_FIELDS = ["action", "folder", "name", "template", "workers"];
 const CREATE_FIELDS = [...PLAN_FIELDS, "token"].sort();
 /** Optional fields: when present they must be real booleans; absent means false. */
-const OPTIONAL_FLAGS = ["removeLocal", "upload"];
+const OPTIONAL_FLAGS = ["drive", "removeLocal", "upload"];
 const TOKEN = /^[0-9a-f]{64}$/;
 
 type Body = NewRunInput & { action: "plan" | "create"; token?: string };
@@ -36,12 +36,12 @@ async function readBody(req: Request): Promise<Body | null> {
   if (OPTIONAL_FLAGS.some((k) => Object.hasOwn(o, k) && typeof o[k] !== "boolean")) return null;
   const { template, name, folder, workers, token } = o;
   if (!isValidRunId(template) || typeof name !== "string" || typeof folder !== "string" || typeof workers !== "number" || !Number.isInteger(workers)) return null;
-  const flags = { upload: o.upload === true, removeLocal: o.removeLocal === true };
+  const flags = { upload: o.upload === true, removeLocal: o.removeLocal === true, drive: o.drive === true };
   if (o.action === "plan") return { action: "plan", template, name, folder, workers, ...flags };
   return typeof token === "string" && TOKEN.test(token) ? { action: "create", template, name, folder, workers, ...flags, token } : null;
 }
 
-/** POST /local/api/pipeline/newrun {action: "plan" | "create", template, name, folder, workers, upload? and removeLocal? (booleans, default false), token (create only)} → plan: NewRunPlan; create: {ok, run}; 400 bad body or name, 413 body over 1 KB, 404 template not listed, 409 refused, 500 failed, 503 runs root not set. */
+/** POST /local/api/pipeline/newrun {action: "plan" | "create", template, name, folder, workers, upload?, removeLocal? and drive? (booleans, default false; drive with either of the others is a 400), token (create only)} → plan: NewRunPlan; create: {ok, run}; 400 bad body or name, 413 body over 1 KB, 404 template not listed, 409 refused, 500 failed, 503 runs root not set. */
 export async function POST(req: Request) {
   const blocked = writeGate(req);
   if (blocked) return blocked;

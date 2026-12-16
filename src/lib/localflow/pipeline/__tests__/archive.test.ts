@@ -15,7 +15,7 @@ const receipt = (attempt: number, over: Partial<PushReceipt> = {}): PushReceipt 
 describe("deriveArchive", () => {
   it("no rows, no receipt: nothing to say", () => {
     expect(deriveArchive([], null, true)).toEqual({
-      upload: "none", local: "present", keptForReview: false, removalAsked: false, removalIncomplete: false,
+      upload: "none", where: "archive", local: "present", keptForReview: false, removalAsked: false, removalIncomplete: false,
       files: null, bytes: null, storageClass: null, pushedAt: null, summary: null,
     });
   });

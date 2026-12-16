@@ -27,13 +27,17 @@ export interface RunListItem {
 export interface RunListEntry extends RunListItem {
   canCopy: boolean;
   /** What the run's recorded start says about upload (bare --push-root, --delete-local-after-push); the New run boxes start with it. */
-  upload: { on: boolean; removeLocal: boolean };
+  upload: { on: boolean; removeLocal: boolean; drive?: boolean };
 }
 
 export interface RunsResponse {
   runs: RunListEntry[];
   /** The console's own environment has an archive root set. Only this boolean is ever sent, never the value. */
   uploadReady: boolean;
+  /** The console's own environment has a drive folder that is an existing directory. Only this boolean is ever sent, never the value. */
+  driveReady: boolean;
+  /** Why the drive is not ready: no folder set ("unset") or the folder is not there ("missing"); null when it is ready. Never the path. */
+  driveReason: "unset" | "missing" | "invalid" | null;
 }
 
 export type StageState = "done" | "running" | "waiting" | "skipped" | "off" | "kept";
@@ -189,6 +193,8 @@ export interface RunControl {
   /** Why "Run the list" (plan, then start with a possibly changed work list) is not offered, in words for the screen;
    *  null when it is. Same checks as Resume except the work list hash. */
   startBlocked: string | null;
+  /** True (else absent) when `startBlocked` is one of the root sentences: the upload root or the drive is not set, attached or usable. */
+  startRootBlocked?: boolean;
   /** Why "Add courses" is not offered: the launch and path checks of startBlocked only (a live driver or a lock does
    *  not block adding); null when it is offered. */
   addBlocked: string | null;
@@ -196,6 +202,8 @@ export interface RunControl {
   unfinished: number;
   /** When the driver recorded its end, ISO 8601; null while alive, after a crash, or for older driver code. */
   endedAt: string | null;
+  /** Present only when the driver recorded that it stopped because the drive was not available (a fixed sentence, never a path). */
+  endNote?: string;
 }
 
 /** pause: finish the running courses, start no new one, then exit. stop: start no new one, cut the running
@@ -207,7 +215,7 @@ export interface ControlRequest {
   run: RunId;
   action: ControlAction;
   /** "resume" only: the upload choice the page showed; the server refuses when the run's recorded start says otherwise (absent passes only for a run without upload). */
-  upload?: { on: boolean; removeLocal: boolean };
+  upload?: { on: boolean; removeLocal: boolean; drive?: boolean };
   /** Required for "start" (64 lower-case hex, the `sha` of the plan the owner confirmed); rejected for any other action. */
   sha?: string;
   /** Required for "start" (the `startedAt` of the plan: the recorded start it was built from); rejected for any other action. */
@@ -263,6 +271,8 @@ export interface PlanResponse {
 export interface PlanUpload {
   on: true;
   removeLocal: boolean;
+  /** The start moves each finished course to the drive instead of uploading it (the recorded start or the driver's `upload.where` says so). */
+  drive?: true;
   /** Finished courses this start skips and so does not upload. */
   doneNotUploaded: number;
   /** Courses whose failed upload would be retried without running the steps again (absent when the driver did not say). */
@@ -600,7 +610,7 @@ export interface NewRunPlan {
   retry: boolean;
   token: string;
   /** What the new run's start will do about upload (what the form chose). */
-  upload: { on: boolean; removeLocal: boolean };
+  upload: { on: boolean; removeLocal: boolean; drive?: boolean };
 }
 
 export interface NewRunCreated {
@@ -612,4 +622,4 @@ export interface NewRunCreated {
 
 // The upload and removal types live in archiveTypes.ts; they are re-exported here so imports stay small.
 import type { ArchiveTotals, BoardArchive, CourseArchive, CourseSummary } from "./archiveTypes";
-export type { ArchiveTotals, BoardArchive, CourseArchive, CourseSummary, LocalState, PushRecord, PushResult, SummarySources, UploadState } from "./archiveTypes";
+export type { ArchiveWhere, DriveReason, ArchiveTotals, BoardArchive, CourseArchive, CourseSummary, LocalState, PushRecord, PushResult, SummarySources, UploadState } from "./archiveTypes";

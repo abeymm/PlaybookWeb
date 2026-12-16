@@ -4,6 +4,7 @@ import {
   controlButtons,
   pausingText,
   resumeOffer,
+  startBlockLine,
   attemptStatusView,
   effectiveFilter,
   fastUntilFor,
@@ -386,6 +387,25 @@ describe("review fixes", () => {
     expect(fastUntilFor({ run: "a", until: 9 }, "a")).toBe(9);
     expect(fastUntilFor({ run: "a", until: 9 }, "b")).toBe(0);
     expect(fastUntilFor(null, "a")).toBe(0);
+  });
+});
+
+describe("startBlockLine", () => {
+  const S = "The drive is not attached. Attach it, then start again.";
+  it("a root blocker shows its sentence", () => {
+    expect(startBlockLine({ startBlocked: S, startRootBlocked: true }, null)).toBe(S);
+  });
+  it("another blocker shows nothing", () => {
+    expect(startBlockLine({ startBlocked: "This run is already running.", startRootBlocked: undefined }, null)).toBeNull();
+  });
+  it("no blocker shows nothing", () => {
+    expect(startBlockLine({ startBlocked: null, startRootBlocked: undefined }, null)).toBeNull();
+  });
+  it("the same sentence already shown as the note is not repeated", () => {
+    expect(startBlockLine({ startBlocked: S, startRootBlocked: true }, S)).toBeNull();
+  });
+  it("a different note does not hide it", () => {
+    expect(startBlockLine({ startBlocked: S, startRootBlocked: true }, "Other.")).toBe(S);
   });
 });
 

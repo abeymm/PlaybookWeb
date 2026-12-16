@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import {
-  buildResumeSpec, checkedPaths, childEnv, controlState, resumeBlocker, unfinishedCount, type ControlFacts, type ControlStateInput,
+  buildResumeSpec, checkedPaths, childEnv, controlState, DRIVE_NOT_ATTACHED, NO_DRIVE_ROOT, NO_PUSH_ROOT, resumeBlocker, unfinishedCount, type ControlFacts, type ControlStateInput,
 } from "../control";
+import { DRIVE_INVALID } from "../newRunText";
 import { parseRunFile, type RunFile } from "../runfile";
 import { K1, K2, runFileJson } from "./helpers";
 
@@ -347,5 +348,23 @@ describe("unfinishedCount", () => {
     const current = [{ stalled: true }, { stalled: false }];
     expect(unfinishedCount({ pending, completed, current } as never)).toBe(2 + 2 + 1);
     expect(unfinishedCount({ pending: null, completed: [], current: [] })).toBe(0);
+  });
+});
+
+describe("controlState startRootBlocked", () => {
+  const inp = (o: Partial<ControlStateInput>): ControlStateInput => ({
+    hasRunFile: true, alive: false, controlVersion: 1, stopRequested: false, pauseRequested: false, endedReason: null, endedAt: null, blocker: null, unfinished: 3, earlierAlive: false, ...o,
+  });
+  it.each([NO_PUSH_ROOT, NO_DRIVE_ROOT, DRIVE_NOT_ATTACHED, DRIVE_INVALID])("a root start blocker sets the flag: %s", (s) => {
+    expect(controlState(inp({ startBlocker: s })).startRootBlocked).toBe(true);
+  });
+  it("another start blocker leaves the flag out", () => {
+    expect(controlState(inp({ startBlocker: "The Python program is missing." }))).not.toHaveProperty("startRootBlocked");
+  });
+  it("a live driver shows the running sentence: no flag", () => {
+    expect(controlState(inp({ alive: true, startBlocker: NO_DRIVE_ROOT }))).not.toHaveProperty("startRootBlocked");
+  });
+  it("no blocker: no flag", () => {
+    expect(controlState(inp({ startBlocker: null }))).not.toHaveProperty("startRootBlocked");
   });
 });

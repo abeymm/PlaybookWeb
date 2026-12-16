@@ -44,6 +44,7 @@ export default function PipelineBoard() {
   const runsPoll = usePolling<RunsResponse>("/local/api/pipeline/runs", RUNS_POLL_MS);
   const runs = runsPoll.data?.runs ?? null;
   const uploadReady = runsPoll.data?.uploadReady === true;
+  const drive = { ready: runsPoll.data?.driveReady === true, reason: runsPoll.data?.driveReason ?? null };
   const selected = runs ? pickDefaultRun(runs, params.get("run")) : null;
   // Layout effect: the header link must update before the browser paints after a run switch.
   useLayoutEffect(() => {
@@ -89,12 +90,12 @@ export default function PipelineBoard() {
           hint="The setting LOCAL_PIPELINE_RUNS_ROOT must hold the absolute path of the data folder with the batch run folders. A run appears as soon as its state/run.json exists."
         />
       )}
-      {runs && runs.length === 0 && <div><NewRunButton runs={runs} openRun={null} uploadReady={uploadReady} onCreated={created} /></div>}
+      {runs && runs.length === 0 && <div><NewRunButton runs={runs} openRun={null} uploadReady={uploadReady} drive={drive} onCreated={created} /></div>}
       {runs && runs.length > 0 && (
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
             <RunPicker runs={runs} selected={selected} run={board?.run ?? null} onSelect={select} />
-            <NewRunButton runs={runs} openRun={selected} uploadReady={uploadReady} onCreated={created} />
+            <NewRunButton runs={runs} openRun={selected} uploadReady={uploadReady} drive={drive} onCreated={created} />
           </div>
           {startingRun !== null && !runs.some((r) => r.id === startingRun) && (
             <p className="text-xs text-muted-foreground">The run is starting. It will appear in the run list shortly.</p>

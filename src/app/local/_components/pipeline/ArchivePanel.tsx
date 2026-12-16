@@ -2,7 +2,7 @@
 // driver saved, which survive), and the lines for a course that still has its files (its upload facts and the upload notes).
 
 import Link from "next/link";
-import { existsDifferentText, heldHeading, heldLines, removedPanelText, sourceLines, uploadFacts, uploadNotes } from "@/lib/localflow/pipeline/archiveText";
+import { existsDifferentText, heldHeading, heldLines, removedPanelText, sourceLines, uploadFacts, uploadNotes, uploadStateText } from "@/lib/localflow/pipeline/archiveText";
 import type { CourseDetailResponse } from "@/lib/localflow/pipeline/types";
 import { reviewCoursePage } from "@/lib/localflow/review/urls";
 import FinalTable from "./FinalTable";
@@ -16,7 +16,7 @@ export function UploadLine({ detail }: { detail: CourseDetailResponse }) {
   if (!a || a.local !== "present") return null;
   const uploaded = a.upload === "uploaded" || a.upload === "changed";
   const facts = uploadFacts(a);
-  const state = a.upload === "changed" ? "Changed since upload" : a.keptForReview ? "Uploaded · kept for review" : "Uploaded";
+  const state = uploadStateText(a);
   const notes = uploadNotes(a);
   const different = existsDifferentText(a, detail.key);
   const held = heldLines(a);
@@ -60,7 +60,7 @@ export default function RemovedCourse({ detail }: { detail: CourseDetailResponse
   const hasCounts = summary !== null && summary !== undefined && Object.keys(summary.featureCounts).length > 0;
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <p className="rounded border border-border bg-card p-3 text-sm">{removedPanelText(archive.pushedAt)}</p>
+      <p className="rounded border border-border bg-card p-3 text-sm">{removedPanelText(archive.pushedAt, archive.where)}</p>
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-4">
           {summary ? (

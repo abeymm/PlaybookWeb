@@ -144,6 +144,13 @@ export function resumeOffer(control: Pick<RunControl, "canResume" | "resumeWait"
   return { show: control.canResume && wait === null, wait };
 }
 
+/** The one line the run bar shows in place of "Run the list" when the start is blocked only by the upload root or the drive; null otherwise.
+ *  `shownNote` is a line already on the bar; the same sentence is not shown twice. */
+export function startBlockLine(control: Pick<RunControl, "startBlocked" | "startRootBlocked">, shownNote: string | null): string | null {
+  const s = control.startBlocked;
+  return control.startRootBlocked === true && s !== null && s !== shownNote ? s : null;
+}
+
 /** Next to the "Pausing" chip: how many courses still run. No time promise. */
 export function pausingText(running: number): string {
   if (running <= 0) return "Finishing up.";
@@ -176,7 +183,7 @@ export function attemptStatusView(row: Pick<AttemptRow, "status" | "interrupted"
 }
 
 /** The Resume request: it carries the upload choice the page showed. Null while that fact is unknown, so Resume cannot fire without it. */
-export const resumeRequest = (run: string, upload: { on: boolean; removeLocal: boolean } | undefined): ControlRequest | null =>
+export const resumeRequest = (run: string, upload: { on: boolean; removeLocal: boolean; drive?: boolean } | undefined): ControlRequest | null =>
   upload === undefined ? null : { run, action: "resume", upload };
 
 /** Resume stays locked in the 30 s window after an accepted resume, until the run reads "running". */

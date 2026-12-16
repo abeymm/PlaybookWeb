@@ -20,10 +20,14 @@ export const startLabel = (n: number): string => `Start ${n} ${n === 1 ? "course
 export function uploadLines(u: PlanUpload | undefined): string[] {
   if (u === undefined) return [];
   const n = u.doneNotUploaded;
+  const drive = u.drive === true;
+  const notDone = drive
+    ? (n === 1 ? "1 finished course was not moved to the drive. This start will not move it." : `${n} finished courses were not moved to the drive. This start will not move them.`)
+    : (n === 1 ? "1 finished course was not uploaded. This start will not upload it." : `${n} finished courses were not uploaded. This start will not upload them.`);
   return [
-    uploadOnLine(u.removeLocal),
-    ...(n > 0 ? [n === 1 ? "1 finished course was not uploaded. This start will not upload it." : `${n} finished courses were not uploaded. This start will not upload them.`] : []),
-    ...retryUploadLines(u.uploadOnly ?? 0),
+    uploadOnLine(u.removeLocal, drive),
+    ...(n > 0 ? [notDone] : []),
+    ...retryUploadLines(u.uploadOnly ?? 0, drive),
   ];
 }
 

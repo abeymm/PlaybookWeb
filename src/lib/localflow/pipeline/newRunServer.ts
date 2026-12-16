@@ -5,8 +5,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { NO_PUSH_ROOT, pushRootSet, REMOVE_WITHOUT_UPLOAD, startBlocker, uploadOf, type ControlFacts, type UploadChoice } from "./control";
-import { blockerFor, buildFacts, checkedFor, lockHeldBy, realOrNull, toolFactsFor, type PlanRequest, type PlanResult } from "./controlFacts";
+import { DRIVE_NOT_ATTACHED, driveState, NO_DRIVE_ROOT, NO_PUSH_ROOT, pushRootSet, REMOVE_WITHOUT_UPLOAD, startBlocker, UPLOAD_OR_DRIVE, uploadOf, type ControlFacts, type DriveState, type UploadChoice } from "./control";
+import { blockerFor, buildFacts, checkedFor, isDirectory, lockHeldBy, realOrNull, toolFactsFor, type PlanRequest, type PlanResult } from "./controlFacts";
 import { isListed, launchNewRun, planEnv } from "./controlServer";
 import {
   ADD_UNUSABLE, composeLaunch, createToolSentence, describeSettings, newRunIdOf, newRunToken, NO_TEMPLATE, PRIVATE_FOLDER, ROOT_LINKED, segmentProblem, STALE_CHECK,
@@ -30,6 +30,8 @@ export interface NewRunInput {
   /** The form's two upload boxes (bare --push-root, --delete-local-after-push). */
   upload: boolean;
   removeLocal: boolean;
+  /** The form's drive box (bare --drive-root plus --delete-local-after-push). Never together with the two boxes above. Absent means false. */
+  drive?: boolean;
 }
 
 const refuse = (status: Refused["status"], error: string): Refused => ({ ok: false, status, error, detail: null });
@@ -124,8 +126,11 @@ function templateProblem(root: string, id: string, opts: ServerOpts | undefined,
   const run = readRun(root, id);
   if (run === null || run.launch === null) return NO_TEMPLATE;
   let blocked = blockerFor(root, id, run, opts ?? {}, c.env, c.now(), fresh, "start");
-  // "Upload is not set up" does not stop a copy: composeLaunch replaces the upload flags with the form's choice. Every other check still runs.
-  if (blocked === NO_PUSH_ROOT) blocked = blockerFor(root, id, run, opts ?? {}, { ...c.env, PLAYBOOK_PUSH_ROOT: "set" }, c.now(), true, "start");
+  // "Upload is not set up" and "the drive is not ready" do not stop a copy: composeLaunch replaces the upload flags with the form's choice. Every other check still runs.
+  // The stand-in values below exist only for this one check; they are never passed on.
+  if (blocked === NO_PUSH_ROOT || blocked === NO_DRIVE_ROOT || blocked === DRIVE_NOT_ATTACHED) {
+    blocked = blockerFor(root, id, run, { ...(opts ?? {}), driveDirExists: () => true }, { ...c.env, PLAYBOOK_PUSH_ROOT: "set", PLAYBOOK_DRIVE_ROOT: "/set" }, c.now(), true, "start");
+  }
   if (blocked !== null) return blocked;
   const tool = toolFactsFor(root, id, run, opts ?? {}, c.env);
   return typeof tool === "string" || tool.ownColumns ? ADD_UNUSABLE : run;
@@ -142,6 +147,7 @@ function futureFacts(base: ControlFacts, newFolder: string, newList: string, lis
 /** Every check of a new run, writes nothing. */
 function prepare(root: string, input: NewRunInput, opts: ServerOpts | undefined, fresh: boolean): Prepared | Refused {
   const bad = segmentProblem(input.name, "name") ?? (input.folder === "" ? null : segmentProblem(input.folder, "folder")) ?? workersProblem(input.workers)
+    ?? (input.drive === true && (input.upload || input.removeLocal) ? UPLOAD_OR_DRIVE : null)
     ?? (input.removeLocal && !input.upload ? REMOVE_WITHOUT_UPLOAD : null);
   if (bad !== null) return refuse(400, bad);
   if (!isListed(root, input.template, opts)) return NOT_FOUND;
@@ -157,7 +163,7 @@ function prepare(root: string, input: NewRunInput, opts: ServerOpts | undefined,
   if (typeof placed === "string") return refuse(409, placed);
   const newFolder = path.join(realRoot, ...(input.folder === "" ? [] : [input.folder]), input.name);
   const newList = path.join(realRoot, ...(input.folder === "" ? [] : [input.folder]), PRIVATE_FOLDER, `worklist-${input.name}.csv`);
-  const composed = composeLaunch(template.launch, { outRoot: newFolder, worklist: newList, workers: input.workers, upload: input.upload, removeLocal: input.removeLocal });
+  const composed = composeLaunch(template.launch, { outRoot: newFolder, worklist: newList, workers: input.workers, upload: input.upload, removeLocal: input.removeLocal, drive: input.drive === true });
   if (typeof composed === "string") return refuse(409, composed);
   const check = (listExists: boolean): string | null =>
     startBlocker({ ...template, launch: composed }, futureFacts(buildFacts(root, input.template, opts ?? {}, c.env, true), newFolder, newList, listExists));
@@ -178,8 +184,9 @@ function planOf(realRoot: string, input: NewRunInput, newId: string, template: R
   }
   return {
     ok: true, run: newId, steps: s.steps, workers: input.workers, timeoutMin: s.timeoutMin, pictureYear: s.pictureYear,
-    notCopied: s.notCopied, freeGiB, retry, upload: { on: input.upload, removeLocal: input.removeLocal },
-    token: newRunToken(input.template, template.startedAt, launch, newId, input.workers, input.upload, input.removeLocal),
+    notCopied: s.notCopied, freeGiB, retry,
+    upload: input.drive === true ? { on: true, removeLocal: true, drive: true } : { on: input.upload, removeLocal: input.removeLocal },
+    token: newRunToken(input.template, template.startedAt, launch, newId, input.workers, input.upload, input.removeLocal, input.drive === true),
   };
 }
 
@@ -196,6 +203,18 @@ export function templateUpload(root: string, id: string): UploadChoice {
 
 /** True when the console's own environment has an archive root. Only this boolean leaves the server. */
 export const uploadReady = (opts?: ServerOpts): boolean => pushRootSet(ctxOf(opts).env);
+
+/** The drive folder of the console's own environment, by one `stat`: ready, unset (no absolute folder set) or missing (not attached). Never the folder itself. */
+export const driveStatus = (opts?: ServerOpts): DriveState => driveState(ctxOf(opts).env, opts?.driveDirExists ?? isDirectory);
+
+/** True when the drive folder is set and is an existing directory. Only this boolean leaves the server. */
+export const driveReady = (opts?: ServerOpts): boolean => driveStatus(opts) === "ready";
+
+/** Why the drive is not ready ("unset", "missing" or "invalid"); null when it is. */
+export const driveReason = (opts?: ServerOpts): "unset" | "missing" | "invalid" | null => {
+  const s = driveStatus(opts);
+  return s === "ready" ? null : s;
+};
 
 /** The "Check" step: all the checks of a new run and what it would do. Writes nothing. */
 export function planNewRun(root: string, input: NewRunInput, opts?: ServerOpts): NewRunPlanOutcome {

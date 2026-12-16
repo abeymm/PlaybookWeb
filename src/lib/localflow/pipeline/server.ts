@@ -330,7 +330,7 @@ export function loadBoard(root: string, id: string, opts?: ServerOpts): { ok: tr
   const b = buildBoard({ run, rows: ledger.rows, markers, driverAlive: live, now: c.now(), facts, readyHeld });
   const courses = buildCourseRows(b, wl.map, (key) => facts(key).name).map((x) => {
     const a = archives.get(x.key);
-    const archive = a && { upload: a.upload, local: a.local, keptForReview: a.keptForReview, removalIncomplete: a.removalIncomplete, holes: a.summary?.holes ?? null, ...(a.held && { held: a.held }) };
+    const archive = a && { upload: a.upload, ...(a.where === "drive" ? { where: a.where } : {}), local: a.local, keptForReview: a.keptForReview, removalIncomplete: a.removalIncomplete, holes: a.summary?.holes ?? null, ...(a.held && { held: a.held }) };
     return { ...x, detail: hide(x.detail), worklistClass: hide(x.worklistClass), ...(archive && { archive }) };
   });
   return {
