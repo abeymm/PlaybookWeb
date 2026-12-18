@@ -1,0 +1,28 @@
+{
+  "projectId": "3c688459-fe15-4c7e-8d3a-cd7d9f778b7a",
+  "shape": "package",
+  "pkg": "web",
+  "globalName": "GolfPlaybook",
+  "tsconfig": "tsconfig.json",
+  "srcDir": "src/components/ui",
+  "buildCmd": "node .ds-sync/node_modules/.bin/tailwindcss -i .design-sync/theme/golfplaybook.src.css -o .design-sync/.cache/golfplaybook.compiled.css --minify",
+  "cssEntry": ".design-sync/.cache/golfplaybook.compiled.css",
+  "componentSrcMap": {
+    "AnimatedShinyText": null,
+    "BeforeAfterSlider": null,
+    "BentoCard": null,
+    "BentoGrid": null,
+    "BlurFade": null,
+    "Marquee": null,
+    "Particles": null,
+    "ProtectedEmail": null,
+    "ShimmerButton": null,
+    "SparklesText": null,
+    "VideoCarousel": null,
+    "WordRotate": null
+  },
+  "libOverrides": {
+    "source-kit.mjs": "synth entry must respect componentSrcMap nulls (app repo: excluded files pull next/image runtime into the bundle)"
+  },
+  "readmeHeader": ".design-sync/conventions.md"
+}

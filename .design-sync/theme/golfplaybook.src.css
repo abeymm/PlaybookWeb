@@ -1,0 +1,285 @@
+/* GolfPlaybook design-system stylesheet (source).
+ * Compiled by Tailwind CLI to .design-sync/.cache/golfplaybook.compiled.css
+ * (see .design-sync/config.json buildCmd) and shipped as the DS cssEntry.
+ *
+ * Theme source of truth: iOS app — iOS/Playbook/UI/Theme/ThemeColors.swift
+ * (brand anchors #08401B green / #FFBF00 yellow; DarkGreen is the primary
+ * golf theme, Light is the cream/yellow theme). The shadcn variable contract
+ * from Web/src/app/globals.css is kept so the Web components style unchanged.
+ */
+
+/* source(none): disable automatic content detection — only the explicit
+ * @source list below feeds utility generation (keeps excluded marketing
+ * components' classes out of the shipped CSS). */
+@import "tailwindcss" source(none);
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Utility sources: the in-scope core components + authored previews.
+ * Listed per-file so excluded marketing components (shimmer-button etc.)
+ * don't leak their runtime-set custom properties into the token audit. */
+@source "../../src/components/ui/badge.tsx";
+@source "../../src/components/ui/button.tsx";
+@source "../../src/components/ui/card.tsx";
+@source "../../src/components/ui/checkbox.tsx";
+@source "../../src/components/ui/input.tsx";
+@source "../../src/components/ui/label.tsx";
+@source "../../src/components/ui/select.tsx";
+@source "../../src/components/ui/separator.tsx";
+@source "../../src/components/ui/textarea.tsx";
+@source "../../src/components/ui/theme-toggle.tsx";
+@source "../previews";
+
+/* Safelisted utility vocabulary for the design agent (layout glue).
+ * Only classes compiled here exist at design render time. */
+@source inline("{hover:,focus:,dark:,}bg-{background,foreground,card,popover,primary,secondary,muted,accent,destructive,border,input,ring,transparent,white,black}");
+@source inline("bg-{primary,secondary,muted,accent}/{10,20,30,50,80,90}");
+@source inline("{hover:,dark:,}text-{background,foreground,card-foreground,popover-foreground,primary,primary-foreground,secondary-foreground,muted-foreground,accent-foreground,destructive,white,black}");
+@source inline("text-{center,left,right}");
+@source inline("border{,-t,-b,-l,-r,-2}");
+@source inline("{hover:,}border-{border,input,primary,ring,destructive,transparent}");
+@source inline("rounded{,-sm,-md,-lg,-xl,-2xl,-3xl,-full,-none}");
+@source inline("{p,px,py,pt,pb,pl,pr,m,mx,my,mt,mb,ml,mr,gap,gap-x,gap-y}-{0,1,2,3,4,5,6,8,10,12,16}");
+@source inline("space-{x,y}-{1,2,3,4,6,8}");
+@source inline("{flex,grid,block,hidden,inline-flex,inline-block,relative,absolute,sticky,truncate}");
+@source inline("flex-{row,col,wrap,1,none}");
+@source inline("items-{start,center,end,stretch,baseline}");
+@source inline("justify-{start,center,end,between,around}");
+@source inline("grid-cols-{1,2,3,4,6,12}");
+@source inline("col-span-{1,2,3,4,6}");
+@source inline("w-{full,auto,fit,px}");
+@source inline("h-{full,auto,fit,px,screen}");
+@source inline("{w,h}-{4,5,6,8,10,12,16,20,24,32,40,48,64}");
+@source inline("min-h-{screen,full}");
+@source inline("max-w-{xs,sm,md,lg,xl,2xl,3xl,4xl,full}");
+@source inline("text-{xs,sm,base,lg,xl,2xl,3xl,4xl,5xl}");
+@source inline("font-{normal,medium,semibold,bold}");
+@source inline("leading-{none,tight,snug,normal,relaxed}");
+@source inline("tracking-{tight,normal,wide,widest}");
+@source inline("{uppercase,capitalize,tabular-nums,select-none,cursor-pointer}");
+@source inline("shadow{,-sm,-md,-lg,-xl,-none}");
+@source inline("opacity-{40,50,60,70,80,90,100}");
+@source inline("overflow-{hidden,auto,x-auto,y-auto}");
+@source inline("inset-{0,x-0,y-0}");
+@source inline("z-{0,10,20,50}");
+@source inline("divide-y divide-border");
+@source inline("transition{,-colors,-opacity}");
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  /* iOS system font stack — -apple-system resolves to SF Pro on Apple
+   * platforms and ui-rounded to SF Pro Rounded; no webfont ships. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-rounded: ui-rounded, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+}
+
+:root {
+  /* ===== GolfPlaybook brand anchors (ThemeColors.swift) ===== */
+  --gp-brand-green: #08401B;
+  --gp-brand-yellow: #FFBF00;
+  --gp-wind: #FF6B9D;
+
+  /* ===== Semantic (theme-invariant) ===== */
+  --gp-success: #4CAF50;
+  --gp-warning: #FF9800;
+  --gp-danger: #F44336;
+  --gp-info: #2196F3;
+
+  /* ===== Course tier indicators (ThemeColors.Map) ===== */
+  --gp-tier-gold: #2D9F5B;
+  --gp-tier-silver: #E8961E;
+  --gp-tier-unclassified: #808080;
+
+  /* ===== Map overlay (theme-invariant on green satellite imagery) ===== */
+  --gp-map-accent: #FFBF00;
+  --gp-map-text: #FFFFFF;
+  --gp-map-shadow: #000000;
+
+  /* ===== Light theme (iOS ThemeColors.Light: cream/yellow, green accent) ===== */
+  --background: #FFF8E1;
+  --foreground: #1C1C1E;
+
+  --card: #FFFFFF;
+  --card-foreground: #1C1C1E;
+  --popover: #FFFFFF;
+  --popover-foreground: #1C1C1E;
+
+  /* Primary buttons: amber fill + dark green text (iOS rule: on yellow, never white) */
+  --primary: #FFBF00;
+  --primary-foreground: #08401B;
+
+  /* Secondary buttons: brand green fill + white text (iOS rule) */
+  --secondary: #08401B;
+  --secondary-foreground: #FFFFFF;
+
+  --muted: #FFE9B5;
+  --muted-foreground: #66665C;
+
+  --accent: #FFE9B5;
+  --accent-foreground: #08401B;
+
+  --destructive: #F44336;
+
+  --border: #E0C070;
+  --input: #E0C070;
+  --ring: #08401B;
+
+  /* Golf-domain, light values */
+  --gp-yardage-primary: #08401B;
+  --gp-yardage-adjusted: #1C1C1E;
+  --gp-yardage-min: #666666;
+  --gp-yardage-unit: #888888;
+
+  --chart-1: #FFBF00;
+  --chart-2: #2D9F5B;
+  --chart-3: #F44336;
+  --chart-4: #2196F3;
+  --chart-5: #FF6B9D;
+
+  --radius: 0.75rem; /* iOS CornerRadius.medium = 12pt */
+
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #1C1C1E;
+  --sidebar-primary: #08401B;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #FFE9B5;
+  --sidebar-accent-foreground: #08401B;
+  --sidebar-border: #E0C070;
+  --sidebar-ring: #08401B;
+}
+
+.dark {
+  /* ===== Dark theme (iOS ThemeColors.DarkGreen — the primary golf theme) ===== */
+  --background: #08401B;
+  --foreground: #FFFFFF;
+
+  --card: #0F5A26;
+  --card-foreground: #FFFFFF;
+  --popover: #1B8A3A;
+  --popover-foreground: #FFFFFF;
+
+  /* Primary buttons: amber fill + dark green text (unchanged in dark) */
+  --primary: #FFBF00;
+  --primary-foreground: #08401B;
+
+  --secondary: #146F2F;
+  --secondary-foreground: #FFFFFF;
+
+  --muted: #0F5A26;
+  --muted-foreground: #EADFB8;
+
+  --accent: #146F2F;
+  --accent-foreground: #FFFFFF;
+
+  --destructive: #F44336;
+
+  --border: #1E5C33;
+  --input: #146F2F;
+  --ring: #FFBF00;
+
+  /* Golf-domain, dark values */
+  --gp-yardage-primary: #FFBF00;
+  --gp-yardage-adjusted: #FFFFFF;
+  --gp-yardage-min: #A0A0A0;
+  --gp-yardage-unit: #888888;
+
+  --chart-1: #FFBF00;
+  --chart-2: #2D9F5B;
+  --chart-3: #F44336;
+  --chart-4: #2196F3;
+  --chart-5: #FF6B9D;
+
+  --sidebar: #08401B;
+  --sidebar-foreground: #FFFFFF;
+  --sidebar-primary: #FFBF00;
+  --sidebar-primary-foreground: #08401B;
+  --sidebar-accent: #146F2F;
+  --sidebar-accent-foreground: #FFFFFF;
+  --sidebar-border: #1E5C33;
+  --sidebar-ring: #FFBF00;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-sans);
+  }
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+  }
+}
+
+/* ===== Golf-domain component classes (DesignSystem.Typography yardage scale) ===== */
+.gp-yardage-lg {
+  font-family: var(--font-rounded);
+  font-size: 3rem;      /* 48pt */
+  font-weight: 700;
+  line-height: 1;
+  color: var(--gp-yardage-primary);
+  font-variant-numeric: tabular-nums;
+}
+.gp-yardage-md {
+  font-family: var(--font-rounded);
+  font-size: 2rem;      /* 32pt */
+  font-weight: 700;
+  line-height: 1;
+  color: var(--gp-yardage-primary);
+  font-variant-numeric: tabular-nums;
+}
+.gp-yardage-sm {
+  font-family: var(--font-rounded);
+  font-size: 1.5rem;    /* 24pt */
+  font-weight: 600;
+  line-height: 1;
+  color: var(--gp-yardage-adjusted);
+  font-variant-numeric: tabular-nums;
+}
+.gp-yardage-unit {
+  font-size: 0.875rem;  /* 14pt */
+  font-weight: 500;
+  color: var(--gp-yardage-unit);
+}
